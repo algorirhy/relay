@@ -6,7 +6,7 @@ Relay is a Chrome Manifest V3 extension written in plain JavaScript, HTML, and C
 | --- | --- |
 | `manifest.json` | New-tab override, toolbar action, permissions, keyboard commands, and script registration. |
 | `newtab.html`, `newtab.js`, `styles.css`, `theme.css` | Composer, file picker, service selection, shortcuts, results, and draft recovery. |
-| `sites.js` | Service order, supported hosts, new-chat URLs, and page selectors. Google uses a separate AI Mode route for requests with files. |
+| `sites.js` | Service order, supported hosts, new-chat URLs, and selectors for chat controls and delete menus. Google uses a separate AI Mode route for requests with files. |
 | `attachments.js` | Shared limits, metadata, payload validation, decoding, and file input matching. |
 | `drafts.js` | Protects existing website drafts and tracks text inserted by the current job. |
 | `background.js` | Validates launcher requests, coordinates tabs and delivery, keeps session drafts, and reports failures. |
@@ -34,7 +34,8 @@ The launcher, worker, and provider adapters own their respective transitions. Dr
 | Page bridge | Pair isolated-world and main-world request and result by origin, action and request ID. | Check the URL and dispatch deadline before sending. A lost bridge response is unconfirmed. |
 | Gemini upload | `page-main.js`: find input → open upload menu if needed → use a compatible input or the shared multi-file input. | Gemini validates the files in its own uploader. The generic adapter handles submission. |
 | Doubao delivery | Use the main-world uploader and editor. Wait for attachment previews and a stable Send button, then click once. | Use the same draft ownership and matching-message checks as the generic adapter. |
-| Provider shortcuts | `content.js` and `background.js` handle new chat and Gemini chat search. The delete shortcut in `content.js` opens the current conversation's menu and selects its delete item. | ChatGPT and Grok own their native delete shortcut. Other adapters identify the current conversation by URL or thread ID, stop if navigation or input interrupts the menu flow, and leave confirmation to the provider. |
+| Provider navigation | `content.js` and `background.js` handle new chat and Gemini chat search. | Try the site's own controls before falling back to navigation or a keyboard event. |
+| Chat deletion | `content.js` handles the shortcut on a conversation page. Provider settings in `sites.js` identify the current menu and delete item. | ChatGPT and Grok handle their shortcuts natively. Relay matches the current URL or saved thread ID and stops if the page changes or another input interrupts the flow. The site handles any confirmation dialog. |
 
 Chrome can expose a genuine overridden new tab as `chrome://newtab/` in `tabs.get`. The worker accepts that alias for the source tab and authenticates the sender against the extension document URL. The service catalog and attachment validators are stateless.
 
@@ -57,6 +58,10 @@ for file in *.js tests/*.js; do node --check "$file" || exit 1; done
 git diff --check
 ```
 
-In a separate Chrome profile, exercise genuine overridden new tabs, single and multiple selection, ordinary Google search, a Google AI Mode request, file-only chat, multiple files, failure recovery, and clipboard/IME shortcuts. Block external traffic or resolve test hosts to a local HTTPS fixture: a new tab's first request can go out before interception. Mock tests verify integration and failure handling; check actual signed-in behavior separately.
+Use a separate Chrome profile for browser checks. Block external traffic or resolve test hosts to a local HTTPS fixture because a new tab's first request can go out before interception.
+
+- **Delivery.** Check two consecutive sends, a slow attachment, an existing website draft with files, and an upload that never appears. Verify that an unconfirmed send clicks once and keeps the original draft recoverable. Check that a partial multi-service result excludes confirmed destinations from the default retry.
+- **Delete shortcut.** Use a fixture with more than one conversation. Verify that the shortcut selects the delete action for the current one and stops if the URL changes while the menu is opening. Use fixtures to exercise deletion and confirmation.
+- **Launcher.** Check overridden new tabs, ordinary Google search, Google AI Mode, file-only chat, and clipboard and IME shortcuts.
 
 For a release, move the unreleased notes under a dated version heading and match that version in `manifest.json`. Check the READMEs, privacy disclosure, asset references and final diff before tagging the verified commit.

@@ -8,7 +8,7 @@ Relay has no developer-operated backend, analytics, advertising, or tracking. It
 
 | Data | Handling |
 | --- | --- |
-| New-tab recovery task | Exact text, selected destinations, source tab and window, destination tabs, timestamp, result, and file metadata (name, MIME type, size, modified time) stored in `chrome.storage.session`. No cloud sync or local/sync storage of prompts. |
+| New-tab recovery task | Exact text, selected destinations, source tab and window, destination tabs, timestamps, per-service progress and results, and file metadata (name, MIME type, size, modified time) stored in `chrome.storage.session`. No cloud sync or local/sync storage of prompts. |
 | Attachment contents | Kept only in memory while composing, sending, and recovering an unsuccessful task. The running background worker can restore files after launcher navigation. If it restarts, reselect missing files. |
 | Last single-service choice | Service ID saved in extension-origin `localStorage`. |
 | Google search | Terms appear in the destination URL and may enter browser history. |
@@ -24,7 +24,7 @@ Once all selected operations succeed, recovery text, file metadata, and retained
 | `notifications` | Report failed or unconfirmed delivery. |
 | `storage` | Keep temporary new-tab recovery tasks in session memory. |
 
-Content scripts run on the six supported chat services and the Google AI Mode routes used for requests with files. Ordinary Google searches use a search URL and do not trigger attachment automation.
+Content scripts run on the six supported chat services and supported Google AI Mode pages. The delete shortcut uses the provider's own controls on the current conversation. Ordinary Google searches open a search URL.
 
 ## 简体中文
 
@@ -34,7 +34,7 @@ Relay 没有开发者后端、使用分析、广告或跟踪，不截取 AI 回�
 
 | 数据 | 处理方式 |
 | --- | --- |
-| 新标签页恢复任务 | 完整文字、所选服务、来源标签页和窗口、目标标签页、时间、结果和文件元数据（文件名、MIME 类型、大小及修改时间）暂存在 `chrome.storage.session`，问题不写入 local/sync 存储或云端同步。 |
+| 新标签页恢复任务 | 完整文字、所选服务、来源标签页和窗口、目标标签页、时间、各服务的发送进度和结果，以及文件元数据（文件名、MIME 类型、大小及修改时间）暂存在 `chrome.storage.session`，问题不写入 local/sync 存储或云端同步。 |
 | 文件内容 | 编辑、发送和恢复未成功的任务时只保留在内存中。运行中的后台可在启动器页面跳转后恢复附件。后台重启后需要重新选择缺失的文件。 |
 | 上次单选服务 | 服务 ID 保存在扩展来源的 `localStorage`。 |
 | Google 搜索 | 搜索词包含在目标 URL 中，可能进入浏览器历史。 |
@@ -50,4 +50,4 @@ Relay 没有开发者后端、使用分析、广告或跟踪，不截取 AI 回�
 | `notifications` | 提示发送失败或未确认发送。 |
 | `storage` | 在会话内存中暂存新标签页恢复任务。 |
 
-内容脚本在六个受支持的聊天服务及带附件请求使用的 Google AI Mode 页面运行。普通 Google 搜索通过搜索 URL 打开，不会触发附件自动化。
+内容脚本在六个受支持的聊天服务和符合条件的 Google AI Mode 页面运行。删除快捷键通过服务网站自带的控件操作当前对话。普通 Google 搜索通过搜索 URL 打开。

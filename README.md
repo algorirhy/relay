@@ -26,7 +26,7 @@ After updating the files, click **Reload** on the extension, refresh any open pr
 
 ## Search Google or start one AI chat
 
-Open a new tab or click Relay in the toolbar. Choose Google for a web search or an AI service for a fresh chat. Enter your text and press **Enter**. An empty draft opens the selected service. The launcher starts in single mode and remembers your last single-service choice.
+Open a new tab or click Relay in the toolbar. Choose Google for a web search or an AI service for a fresh chat. Enter your text and press **Enter** to open the destination in the current tab. An empty draft opens the selected service directly. The launcher starts in single mode and remembers your last single-service choice.
 
 ## Send the same prompt to multiple AI chatbots
 
@@ -55,19 +55,27 @@ With files attached, Google uses Google AI Mode and requires a question. Without
 
 The number shortcuts follow the service buttons and work once the page has focus.
 
-The delete shortcut works in ChatGPT, Claude, Gemini, Grok, DeepSeek, Doubao, and saved Google AI Mode threads. If the site asks for confirmation, confirm there.
+Use the delete shortcut on the conversation page. ChatGPT and Grok handle it directly. For Claude, Gemini, DeepSeek, Doubao, and saved Google AI Mode threads, Relay selects **Delete** from the current conversation's menu. If the site asks for confirmation, confirm there.
 
 Press `Enter` to submit, `Shift+Enter` for a new line, or `/` to focus the input from outside a text field. During IME composition, `Enter` confirms the candidate.
 
-Customize Relay’s extension shortcuts at `chrome://extensions/shortcuts`. If `Ctrl+Shift+O` opens Chrome’s Bookmark Manager, give Relay’s new-chat command a different shortcut.
+Customize the open Relay, focus Relay, and new chat commands at `chrome://extensions/shortcuts`. If `Ctrl+Shift+O` opens Chrome’s Bookmark Manager, give Relay’s new-chat command a different shortcut.
 
 ## Delivery and recovery
 
-Relay clicks Send once per service. **Sent to …** means Relay saw a matching new message on the site. If delivery needs checking, review the destination before retrying. **Opened Google search** means the search tab opened.
+Relay clicks Send at most once per service for each request. It preserves existing site drafts, including attachments, and waits for the requested files to appear in the composer before sending.
 
-Relay keeps the original prompt and attachments when a request needs attention. In single mode, if Relay leaves the destination open, use **Back** to recover the request. An unconfirmed send requires an explicit retry. In multiple mode, the default retry includes only services that stopped before submitting. Use **Open** to review an affected tab and select its service again if you want to retry it.
+| Result | Meaning |
+| --- | --- |
+| **Sent to …** | Relay saw a matching new user message on the site. |
+| **Stopped before submitting** | Relay stopped before clicking Send. The result shows the reason. |
+| **Check delivery for …** | The message may have been sent. Check the conversation before retrying. |
+| **Opened Google search** | Relay opened the search tab. |
 
-If a website composer already contains text or attachments, Relay leaves that draft in place. Files lost when the background worker restarts are marked **(add again)**. **Copy prompt** copies only the text.
+- **Single service.** If Relay leaves the destination page open, use the browser’s **Back** button to recover your draft. After checking an unconfirmed send, choose **Retry anyway** if you want to send again.
+- **Multiple services.** Pressing Enter again defaults to services that stopped before submitting. Use **Open** next to a service to inspect its tab. Select the service again if you decide to retry an unconfirmed send.
+
+Relay keeps the draft when a request needs attention. If the background worker restarts, reselect or remove files marked **(add again)** before retrying. **Copy prompt** copies only the text.
 
 If a site's controls are unavailable, check your sign-in and account access, then try the site directly. For Google AI Mode, you can attach files using Google's own controls.
 

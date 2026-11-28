@@ -2,19 +2,24 @@
 
 ## Unreleased
 
-- Submit once per destination, verify the composer attachments, and recover each destination's result independently. Multi-service sends open fresh tabs.
-- Use Shift+Command+Backspace on Mac or Ctrl+Shift+Backspace on Windows and Linux to delete the current conversation across supported chat sites and Google AI Mode.
-- Check the first loaded page before sending and preserve existing site drafts. Clear unchanged text left behind by the current Relay attempt.
-- Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
-- Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.
+### Delivery and recovery
+
+- Keep single-service sends in the current tab and open fresh background tabs for multi-service sends.
+- Protect existing site drafts, including attachments. Verify the destination document and requested files before clicking Send at most once per service. A matching new user message confirms delivery.
+- Track each service independently and preserve the draft when a result needs attention. Unconfirmed sends stay available for review. Multi-service retries default to destinations that stopped before submission.
+- Restore attachments from the running worker when returning to Relay after a failed single-service send.
 - Fix a submission-check crash while waiting for Google AI Mode or text-only chat Send controls to become enabled.
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
-- Restore failed-task attachments from background memory so a recovered single-service draft can be edited and resent without selecting the files again. Release retained files with the recovery record.
 - Preserve paragraph and hard line breaks when verifying Grok and other ProseMirror drafts, so multiline prompts are not rejected because of rendered paragraph spacing.
-- Tie uploads, prompt entry, and submission to the verified destination document.
-- Handle Doubao uploads and submission in one request. Wait for attachment previews and stable controls, then click Send once. Keep the draft available if delivery cannot be confirmed.
-- Distinguish a lost acknowledgement from a rejected request. Clear the composer after all destinations succeed so a second Enter cannot repeat the delivery.
+- Handle Doubao uploads and submission in one request.
+- Recover a missing launcher acknowledgement using the existing job. Clear the draft when all destinations succeed.
 - Document the launcher, recovery, and provider state transitions in the [development guide](docs/DEVELOPMENT.md).
+
+### Shortcuts
+
+- Delete the current conversation with `⌘⇧Backspace` on Mac or `Ctrl+Shift+Backspace` on Windows and Linux. ChatGPT and Grok use their native shortcut. Relay opens the current conversation's delete action on Claude, Gemini, DeepSeek, Doubao, and saved Google AI Mode threads. Confirm in the site dialog when one appears.
+- Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
+- Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.
 
 ## 2.0.0 — 2026-11-14
 
