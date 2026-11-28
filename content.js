@@ -7,6 +7,8 @@
   const LOG_PREFIX = '[Relay]';
   const IS_MAC = navigator.platform.toUpperCase().includes('MAC');
   const ATTACHMENT_TIMEOUT_MS = 120000;
+  const CHAT_MENU_TIMEOUT_MS = 1200;
+  const DELETE_LABEL = /^(?:delete(?: chat| conversation)?|删除(?:对话)?|刪除(?:對話)?|削除|チャットを削除)$/iu;
   const documentToken = Math.random().toString(36).slice(2);
 
   function currentSite() {
@@ -146,6 +148,115 @@
     event.preventDefault();
     event.stopPropagation();
     openGeminiSearchChats();
+  }
+
+  function findChatMenuTrigger(config, url, threadId) {
+    if (config.pageTrigger) {
+      const trigger = findVisibleElement([config.pageTrigger], isEnabled);
+      if (trigger) return trigger;
+    }
+
+    const anchors = document.querySelectorAll(threadId ? 'button[data-thread-id]' : 'a[href]');
+    for (const anchor of anchors) {
+      const matches = threadId
+        ? anchor.getAttribute('data-thread-id') === threadId
+        : anchor.origin === url.origin && anchor.pathname.replace(/\/$/, '') === url.pathname.replace(/\/$/, '');
+      if (!matches) continue;
+      const trigger = anchor.closest(config.row)?.querySelector(config.rowTrigger);
+      // Some sites keep the row's options button transparent until it is hovered.
+      if (trigger?.getClientRects().length && !trigger.closest('[aria-hidden="true"], [inert]') &&
+          !trigger.matches(':disabled, [aria-disabled="true"]')) return trigger;
+    }
+    return null;
+  }
+
+  async function waitForChatControl(find, isCurrent) {
+    const deadline = Date.now() + CHAT_MENU_TIMEOUT_MS;
+    while (isCurrent() && Date.now() < deadline) {
+      const control = find();
+      if (control) return control;
+      await delay(25);
+    }
+    return null;
+  }
+
+  function findDeleteMenuItem(config, trigger, menuSelector) {
+    const menuId = trigger.closest('[aria-haspopup="menu"]')?.getAttribute('aria-controls');
+    const menus = [...document.querySelectorAll(menuSelector)].filter((menu) => (
+      isVisible(menu) && (!menuId || menu.id === menuId)
+    ));
+    if (menus.length !== 1) return null;
+
+    const [menu] = menus;
+    const items = [...menu.querySelectorAll(config.deleteItem || '[role="menuitem"]')].filter((item) => (
+      item.closest(menuSelector) === menu && isEnabled(item) && (!config.matchDeleteLabel ||
+        [item, ...item.children].some((element) => DELETE_LABEL.test(element.textContent.trim())))
+    ));
+    return items.length === 1 ? items[0] : null;
+  }
+
+  let deleteChatPending = false;
+
+  async function openChatDeletion(config, url, threadId, trigger, sidebarTrigger, menuSelector) {
+    deleteChatPending = true;
+    const controller = new AbortController();
+    const cancelOnInput = (event) => {
+      if (event.isTrusted && !event.repeat) controller.abort();
+    };
+    const options = { capture: true, signal: controller.signal };
+    window.addEventListener('pointerdown', cancelOnInput, options);
+    window.addEventListener('keydown', cancelOnInput, options);
+    const isCurrent = () => !controller.signal.aborted && window.location.href === url.href;
+
+    try {
+      if (!trigger) {
+        sidebarTrigger.click();
+        trigger = await waitForChatControl(() => findChatMenuTrigger(config, url, threadId), isCurrent);
+      }
+      if (!trigger?.isConnected || !isCurrent() || findVisibleElement([menuSelector])) return;
+
+      if (config.pointerDown) {
+        // Doubao's Radix menu opens on primary pointerdown.
+        trigger.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, cancelable: true, composed: true, button: 0, pointerType: 'mouse',
+        }));
+      } else {
+        trigger.click();
+      }
+
+      const item = await waitForChatControl(() => findDeleteMenuItem(config, trigger, menuSelector), isCurrent);
+      if (item && trigger.isConnected && isCurrent()) item.click();
+    } finally {
+      controller.abort();
+      deleteChatPending = false;
+    }
+  }
+
+  function handleDeleteChatShortcut(event) {
+    if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        (IS_MAC ? event.ctrlKey : event.metaKey) || !matchesShortcut(event, 'backspace', { shiftKey: true })) return;
+
+    // ChatGPT and Grok handle this shortcut natively.
+    const config = currentSite()?.chatDeletion ||
+      (RelaySites.isGoogleAiPage(window.location.href) && RelaySites.google.chatDeletion);
+    if (!config || deleteChatPending) return;
+
+    const url = new URL(window.location.href);
+    const threadId = config.threadParam && url.searchParams.get(config.threadParam);
+    if (config.threadParam ? !threadId : !config.path.test(url.pathname)) return;
+    const menuSelector = config.menu || '[role="menu"]';
+    if (findVisibleElement([menuSelector, 'dialog[open], [role="alertdialog"], [aria-modal="true"]'])) return;
+
+    const trigger = findChatMenuTrigger(config, url, threadId);
+    const sidebarTrigger = !trigger && config.sidebarTrigger &&
+      findVisibleElement([config.sidebarTrigger], isEnabled);
+    if (!trigger && !sidebarTrigger) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    openChatDeletion(config, url, threadId, trigger, sidebarTrigger, menuSelector).catch((error) => {
+      console.warn(`${LOG_PREFIX} Could not open chat deletion:`, error);
+    });
   }
 
   function requireDestination(url) {
@@ -655,4 +766,5 @@
 
   document.addEventListener('keydown', handleNewChatShortcut, true);
   document.addEventListener('keydown', handleGeminiSearchShortcut, true);
+  document.addEventListener('keydown', handleDeleteChatShortcut, true);
 })();

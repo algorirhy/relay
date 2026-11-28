@@ -34,7 +34,7 @@ The launcher, worker, and provider adapters own their respective transitions. Dr
 | Page bridge | Pair isolated-world and main-world request and result by origin, action and request ID. | Check the URL and dispatch deadline before sending. A lost bridge response is unconfirmed. |
 | Gemini upload | `page-main.js`: find input → open upload menu if needed → use a compatible input or the shared multi-file input. | Gemini validates the files in its own uploader. The generic adapter handles submission. |
 | Doubao delivery | Use the main-world uploader and editor. Wait for attachment previews and a stable Send button, then click once. | Use the same draft ownership and matching-message checks as the generic adapter. |
-| Provider shortcuts | `content.js` and `background.js`: dispatch a command, then try a site control, keyboard event or navigation. | Each invocation ends at its first matching action. The browser and provider own subsequent navigation. |
+| Provider shortcuts | `content.js` and `background.js` handle new chat and Gemini chat search. The delete shortcut in `content.js` opens the current conversation's menu and selects its delete item. | ChatGPT and Grok own their native delete shortcut. Other adapters identify the current conversation by URL or thread ID, stop if navigation or input interrupts the menu flow, and leave confirmation to the provider. |
 
 Chrome can expose a genuine overridden new tab as `chrome://newtab/` in `tabs.get`. The worker accepts that alias for the source tab and authenticates the sender against the extension document URL. The service catalog and attachment validators are stateless.
 

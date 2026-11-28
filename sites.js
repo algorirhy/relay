@@ -46,6 +46,13 @@
       icon: 'icons/services/claude.svg',
       name: 'Claude',
       hosts: ['claude.ai'],
+      chatDeletion: {
+        path: /^\/chat\/[a-f\d-]+\/?$/i,
+        pageTrigger: 'button[data-testid="chat-title-menu"]',
+        row: '.hit-row',
+        rowTrigger: 'button[aria-haspopup="menu"]',
+        deleteItem: '[data-testid="delete-chat-trigger"]',
+      },
       newChatUrl: 'https://claude.ai/new',
       newChatSelectors: [
         'a[href="/new"]',
@@ -80,6 +87,14 @@
       icon: 'icons/services/gemini.svg',
       name: 'Gemini',
       hosts: ['gemini.google.com'],
+      chatDeletion: {
+        path: /^\/(?:u\/\d+\/)?app\/[a-f\d]+\/?$/i,
+        row: '[data-test-id="conversation"]',
+        rowTrigger: '[data-test-id="actions-menu-button"] button',
+        sidebarTrigger: 'button[data-test-id="side-nav-sparkle-button"]',
+        menu: '[role="menu"].conversation-actions-menu',
+        deleteItem: '[data-test-id="delete-button"]',
+      },
       newChatUrl: 'https://gemini.google.com/app',
       preserveGoogleAccountPath: true,
       newChatSelectors: [
@@ -140,6 +155,14 @@
         'chat.deepseek.com',
         'www.deepseek.com',
       ],
+      chatDeletion: {
+        path: /^\/a\/chat\/s\/[a-f\d-]+\/?$/i,
+        row: 'a',
+        rowTrigger: '[role="button"].ds-button--icon.ds-button--xs',
+        menu: '.ds-dropdown-menu',
+        deleteItem: '.ds-dropdown-menu-option--error',
+        matchDeleteLabel: true,
+      },
       newChatUrl: 'https://chat.deepseek.com/',
       newChatSelectors: [
         '[data-testid="new-chat"]',
@@ -178,6 +201,13 @@
         'www.doubao.com',
         'doubao.com',
       ],
+      chatDeletion: {
+        path: /^\/chat\/\d+\/?$/,
+        row: 'a',
+        rowTrigger: 'button[data-testid="chat_list_item_more_button"]',
+        pointerDown: true,
+        matchDeleteLabel: true,
+      },
       newChatUrl: 'https://www.doubao.com/chat/',
       newChatSelectors: [
         '[data-testid="new-chat"]',
@@ -208,6 +238,7 @@
   ].map((site) => Object.freeze({
     ...site,
     hosts: freezeList(site.hosts),
+    ...(site.chatDeletion && { chatDeletion: Object.freeze(site.chatDeletion) }),
     tabPatterns: Object.freeze(site.hosts.map((host) => `https://${host}/*`)),
     newChatSelectors: freezeList(site.newChatSelectors),
     newChatTexts: freezeList(site.newChatTexts),
@@ -224,6 +255,14 @@
     icon: 'icons/services/google.svg',
     newChatUrl: 'https://www.google.com/',
     aiModeUrl: 'https://www.google.com/ai',
+    chatDeletion: Object.freeze({
+      threadParam: 'mtid',
+      row: '[role="listitem"]',
+      rowTrigger: 'button.fMed7[aria-label]',
+      sidebarTrigger: 'button.ONx74b[aria-label]',
+      deleteItem: 'button.w7Y0zd[role="menuitem"]',
+      matchDeleteLabel: true,
+    }),
     // Public entry point redirects to the AI Mode version of the Google homepage.
     inputSelectors: freezeList([
       'textarea[aria-label*="Ask" i]', 'textarea[placeholder*="Ask" i]',

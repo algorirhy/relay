@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Submit once per destination, verify the composer attachments, and recover each destination's result independently. Multi-service sends open fresh tabs.
+- Use Shift+Command+Backspace on Mac or Ctrl+Shift+Backspace on Windows and Linux to delete the current conversation across supported chat sites and Google AI Mode.
 - Check the first loaded page before sending and preserve existing site drafts. Clear unchanged text left behind by the current Relay attempt.
 - Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
 - Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.

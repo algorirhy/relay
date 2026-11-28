@@ -50,9 +50,12 @@ With files attached, Google uses Google AI Mode and requires a question. Without
 | Focus the input in a fresh Relay tab | `⌘⇧L` | `Ctrl+Shift+L` |
 | Select or toggle a service and focus the input | `Option+1–7` | `Alt+1–7` |
 | Start a new chat on the current supported AI site | `⌘⇧O` | `Ctrl+Shift+O` |
+| Delete the current conversation | `⌘⇧Backspace` | `Ctrl+Shift+Backspace` |
 | Open chat search in Gemini | `⌘K` | `Ctrl+K` |
 
 The number shortcuts follow the service buttons and work once the page has focus.
+
+The delete shortcut works in ChatGPT, Claude, Gemini, Grok, DeepSeek, Doubao, and saved Google AI Mode threads. If the site asks for confirmation, confirm there.
 
 Press `Enter` to submit, `Shift+Enter` for a new line, or `/` to focus the input from outside a text field. During IME composition, `Enter` confirms the candidate.
 
