@@ -51,11 +51,13 @@ Relay 是一款开源 Chrome 扩展。你可以在新标签页搜索 Google，�
 | 选择或切换服务，并聚焦输入框 | `Option+1–7` | `Alt+1–7` |
 | 在当前支持的 AI 网站新建对话 | `⌘⇧O` | `Ctrl+Shift+O` |
 | 删除当前对话 | `⌘⇧Backspace` | `Ctrl+Shift+Backspace` |
-| 打开 Gemini 的对话搜索 | `⌘K` | `Ctrl+K` |
+| 打开对话搜索 | `⌘K` | `Ctrl+K` |
 
 数字快捷键按服务按钮的顺序排列，在焦点进入 Relay 页面后生效。
 
 请在要删除的对话页面使用快捷键。ChatGPT 和 Grok 使用网站自带的快捷键。Claude、Gemini、DeepSeek、豆包以及 Google AI Mode 中已保存的对话，由 Relay 从当前对话的菜单中选择「删除」。网站弹出确认框时，请在站内确认。
+
+在服务页面使用对话搜索快捷键。ChatGPT、Claude、Grok、DeepSeek 和豆包使用网站自带的快捷键。Relay 会打开 Gemini 的对话搜索和 Google AI Mode 的历史对话搜索。Windows 和 Linux 上，Chrome 也用 `Ctrl+K` 搜索地址栏，需要让网页收到按键。
 
 `Enter` 提交，`Shift+Enter` 换行，在文字输入区外按 `/` 可聚焦输入框。输入法选词时，`Enter` 用来确认候选词。
 

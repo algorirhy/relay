@@ -112,6 +112,8 @@
 
   function openGeminiSearchChats() {
     const searchSelectors = [
+      'gem-icon-button.search-button button',
+      'button[aria-label="Search chats" i]',
       'button[aria-label*="Search" i]',
       'a[aria-label*="Search" i]',
       '[data-test-id="search"]',
@@ -136,6 +138,42 @@
     return true;
   }
 
+  function findAiModeThreadSearch() {
+    return findVisibleElement([
+      'button[jsaction$="|MR4M8b"]',
+      'button[aria-label="Search threads" i]',
+    ], isEnabled) || findVisibleElement(['button'], (button) => (
+      isEnabled(button) && button.textContent.trim() === 'Search threads'
+    ));
+  }
+
+  function openAiModeThreadSearch() {
+    const search = findAiModeThreadSearch();
+    if (search) {
+      search.click();
+      return true;
+    }
+
+    // The search control is only mounted while the AI Mode sidebar is open.
+    const sidebar = findVisibleElement([
+      'button[aria-label="Open sidebar"]',
+      'button[aria-label="打开侧边栏"]',
+      'button[aria-label="開啟側邊欄"]',
+      'button[aria-label="サイドバーを開く"]',
+    ], isEnabled);
+    if (!sidebar) return false;
+
+    const url = window.location.href;
+    const isCurrent = () => window.location.href === url;
+    sidebar.click();
+    waitForChatControl(findAiModeThreadSearch, isCurrent).then((control) => {
+      if (control?.isConnected && isCurrent() && isEnabled(control)) control.click();
+    }).catch((error) => {
+      console.warn(`${LOG_PREFIX} Could not open AI Mode history search:`, error);
+    });
+    return true;
+  }
+
   function handleNewChatShortcut(event) {
     if (!currentSite() || !matchesShortcut(event, 'o', { shiftKey: true })) return;
     event.preventDefault();
@@ -143,11 +181,15 @@
     handleNewChat();
   }
 
-  function handleGeminiSearchShortcut(event) {
-    if (currentSite()?.id !== 'gemini' || !matchesShortcut(event, 'k')) return;
+  function handleChatSearchShortcut(event) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        (IS_MAC ? event.ctrlKey : event.metaKey) || !matchesShortcut(event, 'k')) return;
+
+    const opened = currentSite()?.id === 'gemini' ? openGeminiSearchChats() :
+      RelaySites.isGoogleAiPage(window.location.href) && openAiModeThreadSearch();
+    if (!opened) return;
     event.preventDefault();
     event.stopPropagation();
-    openGeminiSearchChats();
   }
 
   function findChatMenuTrigger(config, url, threadId) {
@@ -765,6 +807,6 @@
   });
 
   document.addEventListener('keydown', handleNewChatShortcut, true);
-  document.addEventListener('keydown', handleGeminiSearchShortcut, true);
+  document.addEventListener('keydown', handleChatSearchShortcut, true);
   document.addEventListener('keydown', handleDeleteChatShortcut, true);
 })();

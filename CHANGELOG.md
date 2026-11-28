@@ -17,6 +17,7 @@
 
 ### Shortcuts
 
+- Use `⌘K` or `Ctrl+K` to open conversation search in Google AI Mode. Relay supports Gemini and AI Mode, and the other chat services handle their own shortcuts.
 - Delete the current conversation with `⌘⇧Backspace` on Mac or `Ctrl+Shift+Backspace` on Windows and Linux. ChatGPT and Grok use their native shortcut. Relay opens the current conversation's delete action on Claude, Gemini, DeepSeek, Doubao, and saved Google AI Mode threads. Confirm in the site dialog when one appears.
 - Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
 - Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.
