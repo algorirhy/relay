@@ -4,7 +4,6 @@
 importScripts('sites.js', 'attachments.js');
 
 const LOG_PREFIX = '[Relay]';
-const siteLocks = new Map();
 const launcherRecordQueue = new Map();
 const activeLauncherJobs = new Map();
 // Retain failed-job files across launcher navigation without writing bytes to storage.
@@ -74,8 +73,8 @@ async function waitForContentScript(tabId, siteId, timeoutMs = 15000) {
 
   while (Date.now() < deadline) {
     try {
-      const response = await chrome.tabs.sendMessage(tabId, { action: 'ping' });
-      if (response?.ok && response.siteId === siteId) return;
+      const response = await sendToDocument(tabId, { action: 'ping' }, 1000);
+      if (response?.ok && response.siteId === siteId && response.documentToken) return response.documentToken;
     } catch (_error) {
       // The content script is not ready yet.
     }
@@ -122,19 +121,12 @@ function isLauncherTab(tab) {
 }
 
 async function prepareNewChat(site, job) {
-  if (!job.multiple) {
-    const current = await chrome.tabs.get(job.tabId);
-    if (!isLauncherTab(current)) throw new Error('The launcher tab was changed before sending.');
-  }
-  let existing = job.multiple
-    ? (site.id === 'google' ? null : await findFirstSiteTab(site, job.windowId))
-    : { id: job.tabId };
-  if (job.multiple && existing) {
-    const current = await chrome.tabs.get(existing.id).catch(() => null);
-    if (!current || current.url !== existing.url || current.status !== 'complete' || current.pendingUrl) existing = null;
-  }
-  const url = site.aiModeUrl || RelaySites.getNewChatUrl(site.id, existing?.url);
-  const tab = await (existing ? chrome.tabs.update(existing.id, { url }) : createBackgroundTab(url, job.windowId));
+  // Preserve the Gemini account without navigating an existing conversation.
+  const accountTab = job.multiple && site.preserveGoogleAccountPath ? await findFirstSiteTab(site, job.windowId) : null;
+  const current = await chrome.tabs.get(job.tabId);
+  if (!job.multiple && !isLauncherTab(current)) throw new Error('The launcher tab was changed before sending.');
+  const url = site.aiModeUrl || RelaySites.getNewChatUrl(site.id, accountTab?.url);
+  const tab = await (job.multiple ? createBackgroundTab(url, job.windowId) : chrome.tabs.update(job.tabId, { url }));
   return { tabId: tab?.id, url };
 }
 
@@ -148,22 +140,19 @@ function runSerially(queue, key, task) {
   });
 }
 
-async function notifyResults(results) {
-  const failures = results.filter((result) => !result.ok);
+async function notifyResults(results, checkDestination) {
+  const failures = results.filter((result) => result.status !== 'confirmed');
   if (!failures.length) return;
   if (!chrome.notifications?.create) return;
 
-  const successCount = results.filter((result) => result.ok && result.method !== 'search').length;
-  const aiTotal = results.filter((result) => result.method !== 'search').length;
-  const failedNames = failures.map((result) => result.name).join(', ');
-  const title = results.some((result) => result.method === 'search')
-    ? 'Some requests did not finish'
-    : 'Some messages were not confirmed';
-  let message = successCount
-    ? `Sent to ${successCount} of ${aiTotal}. Could not confirm: ${failedNames}.`
-    : `Could not confirm: ${failedNames}.`;
-
-  if (results.some((result) => result.ok && result.method === 'search')) message = `Google search opened. ${message}`;
+  const title = results.length > 1 ? 'Some Relay requests need attention' : 'Relay delivery needs attention';
+  const stopped = failures.filter((result) => result.status === 'stopped');
+  const unconfirmed = failures.filter((result) => result.status === 'unconfirmed');
+  const message = [
+    stopped.length && `Stopped before submitting: ${stopped.map(({ name }) => name).join(', ')}.`,
+    unconfirmed.length && `Check delivery: ${unconfirmed.map(({ name }) => name).join(', ')}.`,
+    checkDestination && 'Your request is still in Relay. Use Back to recover it.',
+  ].filter(Boolean).join(' ');
 
   try {
     await chrome.notifications.create({
@@ -178,42 +167,81 @@ async function notifyResults(results) {
   }
 }
 
-function deliverToChatService(site, job, attachments, navigation) {
-  return runSerially(siteLocks, site.id, async () => {
-    try {
-      const { tabId, url } = await prepareNewChat(site, job);
-      if (!Number.isInteger(tabId)) throw new Error('Chrome did not return a usable tab.');
-      if (!job.multiple) navigation.url = url;
-      const initialPage = await waitForTabComplete(tabId);
-      if (!RelaySites.isFreshDestination(site.id, url, initialPage.url)) {
-        throw new Error('The destination page changed before sending.');
-      }
-      if (!job.multiple) navigation.url = initialPage.url;
-      await waitForContentScript(tabId, site.id);
-      const loaded = await chrome.tabs.get(tabId);
-      if (loaded.pendingUrl || loaded.url !== initialPage.url) {
-        throw new Error('The destination page changed before sending.');
-      }
-      const response = await chrome.tabs.sendMessage(tabId, {
-        action: 'submit-prompt',
-        expectedUrl: loaded.url,
-        prompt: job.prompt,
-        attachments,
-      });
-      if (!response?.ok) {
-        if (!job.multiple && response?.preserveDestination) delete navigation.url;
-        throw new Error(response?.error || 'The site did not confirm submission.');
-      }
-      return { siteId: site.id, name: site.name, ok: true, method: response.method };
-    } catch (error) {
-      console.error(`${LOG_PREFIX} ${site.name}:`, error);
-      return { siteId: site.id, name: site.name, ok: false, error: errorMessage(error) };
-    }
+function sendToDocument(tabId, message, timeoutMs) {
+  let timer;
+  // Single-service delivery replaces the launcher, so it has no status polls
+  // to keep the worker active while the provider handles a slow upload.
+  const keepAlive = message.action === 'submit-prompt' ? setInterval(() => {
+    void chrome.runtime.getPlatformInfo().catch(() => {});
+  }, 20000) : null;
+  return Promise.race([
+    chrome.tabs.sendMessage(tabId, message),
+    new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('The destination stopped responding.')), timeoutMs);
+    }),
+  ]).finally(() => {
+    clearTimeout(timer);
+    if (keepAlive !== null) clearInterval(keepAlive);
   });
+}
+
+async function deliverToChatService(site, job, attachments, navigation) {
+  let tabId;
+  let mayHaveSubmitted = false;
+  let preserveDestination = false;
+  try {
+    const destination = await prepareNewChat(site, job);
+    tabId = destination.tabId;
+    if (!Number.isInteger(tabId)) throw new Error('Chrome did not return a usable tab.');
+    if (!job.multiple) navigation.url = destination.url;
+    if (!await recordTarget(job, site.id, { tabId })) throw new Error('The launcher was closed before sending.');
+    const initialPage = await waitForTabComplete(tabId);
+    if (!RelaySites.isFreshDestination(site.id, destination.url, initialPage.url)) {
+      throw new Error('The destination page changed before sending.');
+    }
+    if (!job.multiple) navigation.url = initialPage.url;
+    const expectedDocument = await waitForContentScript(tabId, site.id);
+    const loaded = await chrome.tabs.get(tabId);
+    if (loaded.pendingUrl || loaded.url !== initialPage.url) {
+      throw new Error('The destination page changed before sending.');
+    }
+    if (!await recordTarget(job, site.id, { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job.id) {
+      throw new Error('The launcher was closed before sending.');
+    }
+    mayHaveSubmitted = true;
+    // Leave time for site-specific upload and confirmation checks.
+    const timeout = attachments.length ? 6 * 60 * 1000 : 75 * 1000;
+    const response = await sendToDocument(tabId, {
+      action: 'submit-prompt',
+      expectedUrl: loaded.url,
+      expectedDocument,
+      expiresAt: Date.now() + timeout,
+      prompt: job.prompt,
+      attachments,
+    }, timeout);
+    if (!response?.ok) {
+      if (response?.submitted === false) mayHaveSubmitted = false;
+      preserveDestination = Boolean(response?.preserveDestination);
+      throw new Error(response?.error || 'The site did not confirm submission.');
+    }
+    return { status: 'confirmed', method: response.method };
+  } catch (error) {
+    console.error(`${LOG_PREFIX} ${site.name}:`, error);
+    return { status: mayHaveSubmitted ? 'unconfirmed' : 'stopped', error: errorMessage(error), preserveDestination };
+  }
 }
 
 // One session-only recovery record per launcher tab; no permanent prompt log.
 const launcherKey = (tabId) => `launcher:${tabId}`;
+
+async function recordTarget(job, siteId, fields) {
+  return runSerially(launcherRecordQueue, job.tabId, async () => {
+    if (activeLauncherJobs.get(job.tabId) !== job.id) return false;
+    Object.assign(job.result.results.find((target) => target.siteId === siteId), fields);
+    await chrome.storage.session.set({ [launcherKey(job.tabId)]: job });
+    return true;
+  });
+}
 
 function launcherTab(sender) {
   if (!Number.isInteger(sender?.tab?.id) || !isLauncherUrl(sender.url || sender.tab.url)) {
@@ -236,35 +264,47 @@ async function readLauncherJob(tabId) {
     return null;
   }
   if (job.state === 'pending') {
-    // Only this worker's in-memory records can own a running delivery.
-    return { ...job, state: 'interrupted', error: 'Delivery was interrupted. Check the service before retrying.' };
+    const results = job.result?.results.map((target) => {
+      if (target.status === 'dispatched') return { ...target, status: 'unconfirmed', error: 'Delivery was interrupted.' };
+      if (target.status === 'queued') return { ...target, status: 'stopped', error: 'Delivery was interrupted before submitting.' };
+      return target;
+    });
+    return {
+      ...job, state: 'interrupted',
+      result: results && { ok: results.every(({ status }) => status === 'confirmed'), results },
+      error: 'Delivery was interrupted. Check the service before retrying.',
+    };
   }
   return job;
 }
 
 async function openGoogleSearch(job) {
-  const result = { siteId: 'google', name: RelaySites.google.name, method: 'search' };
   try {
+    if (!await recordTarget(job, 'google', { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job.id) {
+      throw new Error('The launcher was closed before opening search.');
+    }
     const tab = await createBackgroundTab(RelaySites.getLaunchUrl('google', job.prompt), job.windowId);
-    if (!Number.isInteger(tab?.id)) throw new Error('Chrome did not return a usable search tab.');
-    return { ...result, ok: true };
+    return Number.isInteger(tab?.id) ? { status: 'confirmed', tabId: tab.id }
+      : { status: 'unconfirmed', error: 'Chrome did not return a usable search tab.' };
   } catch (error) {
-    return { ...result, ok: false, error: errorMessage(error) };
+    return { status: 'stopped', error: errorMessage(error) };
   }
 }
 
 async function runLauncherJob(job, attachments) {
   try {
     const navigation = {};
-    const results = await Promise.all(RelaySites.launcherServices
-      .filter((site) => job.siteIds.includes(site.id))
-      .map((site) => {
-        if (site.id !== 'google') return deliverToChatService(site, job, attachments, navigation);
-        if (!attachments.length) return openGoogleSearch(job);
-        return deliverToChatService({ ...site, name: 'Google AI Mode' }, job, attachments, navigation);
-      }));
-    const result = { ok: results.every((item) => item.ok), results };
+    await Promise.all(job.result.results.map(async ({ siteId, name, method }) => {
+      const site = siteId === 'google' ? RelaySites.google : RelaySites.getSite(siteId);
+      const outcome = method === 'search' ? await openGoogleSearch(job)
+        : await deliverToChatService({ ...site, name }, job, attachments, navigation);
+      await recordTarget(job, siteId, outcome).catch((error) => console.error(`${LOG_PREFIX} Could not save a destination result:`, error));
+    }));
+    const result = { ...job.result, ok: job.result.results.every(({ status }) => status === 'confirmed') };
+    let checkDestination = false;
+    let finished = false;
     await runSerially(launcherRecordQueue, job.tabId, async () => {
+      if (activeLauncherJobs.get(job.tabId) !== job.id) return;
       try {
         // Do not recreate a recovery record after the source tab has been closed.
         try { await chrome.tabs.get(job.tabId); } catch {
@@ -278,18 +318,19 @@ async function runLauncherJob(job, attachments) {
           files: result.ok ? [] : job.files,
         } });
         if (result.ok) launcherAttachments.delete(job.tabId);
-        if (!job.multiple && !result.ok && navigation.url) {
+        if (!job.multiple && !result.ok) {
           const tab = await chrome.tabs.get(job.tabId);
-          // A login redirect or user navigation must not be overwritten.
-          if (!tab.pendingUrl && tab.url === navigation.url) {
+          if (result.results[0].status === 'stopped' && !result.results[0].preserveDestination &&
+              navigation.url && !tab.pendingUrl && tab.url === navigation.url) {
             await chrome.tabs.update(job.tabId, { url: chrome.runtime.getURL('newtab.html') });
-          }
+          } else checkDestination = !isLauncherTab(tab);
         }
+        finished = true;
       } finally {
         activeLauncherJobs.delete(job.tabId);
       }
     });
-    void notifyResults(results);
+    if (finished) void notifyResults(result.results, checkDestination);
   } catch (error) {
     console.error(`${LOG_PREFIX} Launcher delivery:`, error);
     if (activeLauncherJobs.get(job.tabId) === job.id) activeLauncherJobs.delete(job.tabId);
@@ -313,11 +354,24 @@ async function startLauncherJob(message, sender, sendResponse) {
     throw new Error('Enter a question to use the files in Google AI Mode.');
   }
   const job = {
-    id: `launcher-${Date.now()}-${nextLauncherJobId++}`, tabId: tab.id, windowId: tab.windowId,
+    id: typeof message.requestId === 'string' && /^relay-[0-9]+-[a-z0-9]+$/.test(message.requestId)
+      ? message.requestId : `launcher-${Date.now()}-${nextLauncherJobId++}`,
+    tabId: tab.id, windowId: tab.windowId,
     createdAt: Date.now(), prompt: message.prompt, siteIds: ids, multiple, state: 'pending',
     files: attachments.map(RelayAttachments.metadata),
+    result: {
+      ok: false,
+      results: RelaySites.launcherServices.filter(({ id }) => ids.includes(id)).map(({ id, name }) => ({
+        siteId: id,
+        name: id === 'google' && attachments.length ? 'Google AI Mode' : name,
+        status: 'queued',
+        ...(id === 'google' && !attachments.length ? { method: 'search' } : {}),
+      })),
+    },
   };
-  await runSerially(launcherRecordQueue, tab.id, async () => {
+  const started = await runSerially(launcherRecordQueue, tab.id, async () => {
+    const latest = message.requestId && (await chrome.storage.session.get(launcherKey(tab.id)))[launcherKey(tab.id)];
+    if (latest?.id === job.id) return false;
     if (activeLauncherJobs.has(tab.id)) throw new Error('This tab already has a delivery in progress.');
     // Save text and file metadata before navigation; bytes stay in memory only.
     try {
@@ -327,13 +381,14 @@ async function startLauncherJob(message, sender, sendResponse) {
     }
     activeLauncherJobs.set(tab.id, job.id);
     launcherAttachments.set(tab.id, { jobId: job.id, files: attachments });
+    return true;
   });
   sendResponse({ accepted: true, jobId: job.id });
-  void runLauncherJob(job, attachments);
+  if (started) void runLauncherJob(job, attachments);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!['launch-prompt', 'launcher-job', 'clear-launcher-job'].includes(message?.action)) return false;
+  if (!['launch-prompt', 'launcher-job', 'clear-launcher-job', 'open-delivery-tab'].includes(message?.action)) return false;
   void (async () => {
     if (message.action === 'launch-prompt') {
       await startLauncherJob(message, sender, sendResponse);
@@ -347,6 +402,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Polls need only status. Transfer file bytes once when restoring the page.
         const attachments = message.restoreDraft && job && retained?.jobId === job.id ? retained.files : [];
         return { ok: true, job, attachments };
+      }
+      if (message.action === 'open-delivery-tab') {
+        const target = job?.id === message.jobId && job.result?.results.find(({ siteId }) => siteId === message.siteId);
+        if (!Number.isInteger(target?.tabId) || target.tabId === tab.id) return { ok: false };
+        const destination = await chrome.tabs.get(target.tabId).catch(() => null);
+        if (!destination || destination.pendingUrl || (target.siteId === 'google'
+          ? !RelaySites.isGoogleAiPage(destination.url)
+          : RelaySites.findSiteByUrl(destination.url)?.id !== target.siteId)) return { ok: false };
+        await chrome.tabs.update(target.tabId, { active: true });
+        if (Number.isInteger(destination.windowId)) await chrome.windows.update(destination.windowId, { focused: true });
+        return { ok: true };
       }
       if (job && job.id === message.jobId && !activeLauncherJobs.has(tab.id)) {
         await chrome.storage.session.remove(launcherKey(tab.id));
@@ -365,6 +431,7 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 chrome.tabs.onRemoved?.addListener((tabId) => {
+  activeLauncherJobs.delete(tabId);
   launcherAttachments.delete(tabId);
   runSerially(launcherRecordQueue, tabId, () => chrome.storage.session.remove(launcherKey(tabId)))
     .catch(console.error);

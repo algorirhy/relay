@@ -14,6 +14,7 @@ function createHarness({ richText = true, confirm = true, replace = false, accep
   let runtimeListener;
   const listeners = new Set();
   const results = [];
+  const messages = [];
 
   class Element {
     isConnected = true;
@@ -81,6 +82,7 @@ function createHarness({ richText = true, confirm = true, replace = false, accep
       editor = replacement;
     }
     if (confirm) {
+      messages.push({ textContent: (richText ? editor.innerText : editor.value) || 'notes.txt' });
       if (richText) editor.innerText = '';
       else editor.value = '';
     } else if (alteredDraft) {
@@ -120,6 +122,7 @@ function createHarness({ richText = true, confirm = true, replace = false, accep
     addEventListener() {},
     querySelector(selector) { return selector === '#flow-end-msg-send' && readyButton() ? button : null; },
     querySelectorAll(selector) {
+      if (selector === '[data-message-author-role="user"]') return messages;
       if (selector === '#flow-end-msg-send') return readyButton() ? [button] : [];
       if (selector === 'input[type="file"]') return [upload];
       if (!editor) return [];
@@ -166,10 +169,14 @@ function createHarness({ richText = true, confirm = true, replace = false, accep
     uploads: () => uploads,
     insertions: () => insertions,
     async submit(prompt, attachments = []) {
-      return new Promise((resolve) => runtimeListener({ action: 'submit-prompt', prompt, attachments }, {}, resolve));
+      let expectedDocument;
+      runtimeListener({ action: 'ping' }, {}, (response) => { expectedDocument = response.documentToken; });
+      return new Promise((resolve) => runtimeListener(
+        { action: 'submit-prompt', prompt, attachments, expectedDocument, expiresAt: clock + 90000 }, {}, resolve,
+      ));
     },
     async submitMain(prompt) {
-      window.postMessage({ source: 'relay-extension', siteId: 'doubao', action: 'page-submit', requestId: 'test', url: location.href, prompt });
+      window.postMessage({ source: 'relay-extension', siteId: 'doubao', action: 'page-submit', requestId: 'test', url: location.href, prompt, expiresAt: clock + 90000 });
       for (let index = 0; index < 2000 && !results.length; index += 1) await new Promise(queueMicrotask);
       assert.equal(results.length, 1, 'bridge must return one result');
       return results[0];
@@ -187,12 +194,12 @@ test('Doubao delivery fills and submits the current rich editor through the main
   assert.equal(harness.insertions(), 1, 'main world must preserve the already-filled framework document');
 });
 
-test('Doubao cleans up its unchanged prompt when submission cannot be confirmed', async () => {
+test('Doubao retains its draft after an unconfirmed submission', async () => {
   const harness = createHarness({ confirm: false });
   const result = await harness.submit('Relay draft');
   assert.equal(result.ok, false);
   assert.equal(harness.clicks(), 1);
-  assert.equal(harness.editor().innerText, '');
+  assert.equal(harness.editor().innerText, 'Relay draft');
 });
 
 test('Doubao preserves an existing draft and skips the upload', async () => {
@@ -234,7 +241,7 @@ test('Doubao reports unconfirmed delivery without a second click when the draft 
   const harness = createHarness({ confirm: false, replace: true });
   const response = await harness.submit('keep this draft');
   assert.equal(response.ok, false);
-  assert.match(response.error, /did not confirm/);
+  assert.match(response.error, /did not show the submitted message/);
   assert.equal(harness.clicks(), 1);
   assert.equal(harness.editor().innerText, 'keep this draft');
 });
@@ -251,7 +258,7 @@ test('Doubao does not confirm a send merely because the editor disappears', asyn
   const harness = createHarness({ disappear: true });
   const response = await harness.submit('Keep the recovery draft');
   assert.equal(response.ok, false);
-  assert.match(response.error, /did not confirm/);
+  assert.match(response.error, /did not show the submitted message/);
   assert.equal(harness.clicks(), 1);
 });
 
@@ -272,7 +279,7 @@ test('Doubao stops before clicking Send if the conversation changes during readi
   assert.equal(harness.clicks(), 0);
 });
 
-test('Doubao submits a file-only draft once its uploaded file appears and confirms when it clears', async () => {
+test('Doubao submits a file-only draft once its uploaded file appears and confirms from a new message', async () => {
   const harness = createHarness({ preview: true });
   const response = await harness.submit('', [note]);
   assert.equal(response.ok, true);
@@ -285,7 +292,7 @@ test('Doubao does not send a draft whose uploaded file never appears', async () 
   const harness = createHarness();
   const response = await harness.submit('Read notes.txt', [note]);
   assert.equal(response.ok, false);
-  assert.match(response.error, /did not show all attachments/);
+  assert.match(response.error, /requested attachments/);
   assert.equal(harness.uploads(), 1);
   assert.equal(harness.clicks(), 0);
 });

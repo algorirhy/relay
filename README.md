@@ -32,7 +32,7 @@ Open a new tab or click Relay in the toolbar. Choose Google for a web search or 
 
 Turn on **Multiple services** and choose your destinations. All seven are initially selected. For example, select ChatGPT, Claude, and Gemini, deselect the other destinations, and press **Enter** to ask all three the same question. Read and compare their replies in their respective tabs.
 
-The launcher stays open. Google opens in a new background tab. Chat services start a fresh chat and may reuse a fully loaded tab, with preference for the current window.
+The launcher stays open. Each selected service opens in a new background tab.
 
 ### Attachments
 
@@ -60,11 +60,11 @@ Customize Relay’s extension shortcuts at `chrome://extensions/shortcuts`. If `
 
 ## Delivery and recovery
 
-Each destination runs independently. **Opened Google search** indicates that a tab opened. **Sent to …** indicates that Relay observed signs of submission on the page. Most chat adapters can retry a text-only send once if the draft is unchanged. Doubao and requests with files are submitted at most once. Check the destination before retrying an unconfirmed send.
+Relay clicks Send once per service. **Sent to …** means Relay saw a matching new message on the site. If delivery needs checking, review the destination before retrying. **Opened Google search** means the search tab opened.
 
-A failed or interrupted task keeps a temporary draft. After a single delivery fails, Relay can return the tab to the launcher. Files retained in the running background worker are restored for editing and retrying. If the worker has restarted, missing files are marked **(add again)** and must be reselected or removed. If any destination fails, an open launcher keeps the draft and selected files. Review the results before choosing which services to retry. All destinations succeeding clears the composer. **Copy prompt** copies only the text.
+Relay keeps the original prompt and attachments when a request needs attention. In single mode, if Relay leaves the destination open, use **Back** to recover the request. An unconfirmed send requires an explicit retry. In multiple mode, the default retry includes only services that stopped before submitting. Use **Open** to review an affected tab and select its service again if you want to retry it.
 
-If the destination input already contains text, Relay stops delivery there and leaves the page open. Return to Relay to recover the request. Relay clears text it inserted when it can verify that the same input still holds the unchanged text.
+If a website composer already contains text or attachments, Relay leaves that draft in place. Files lost when the background worker restarts are marked **(add again)**. **Copy prompt** copies only the text.
 
 If a site's controls are unavailable, check your sign-in and account access, then try the site directly. For Google AI Mode, you can attach files using Google's own controls.
 

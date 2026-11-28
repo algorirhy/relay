@@ -26,6 +26,7 @@ function matchesPattern(url, pattern) {
 
 function createHarness(initialTabs, {
   failSubmitFor = [],
+  stopSubmitFor = [],
   preserveDestinationFor = [],
   submitGate = null,
   storageFails = false,
@@ -64,6 +65,7 @@ function createHarness(initialTabs, {
     } },
     runtime: {
       getURL: (path) => `chrome-extension://test/${path}`,
+      async getPlatformInfo() { return {}; },
       onMessage: {
         addListener(listener) {
           runtimeMessageListener = listener;
@@ -122,17 +124,21 @@ function createHarness(initialTabs, {
         }
         if (message.action === 'ping') {
           const siteId = siteIdFromUrl(tab.url);
+          const documentToken = tab.documentToken || 'document';
           afterPing(tab);
-          return { ok: true, siteId };
+          return { ok: true, siteId, documentToken };
         }
         if (message.action === 'submit-prompt') {
-          if (submitGate) await submitGate;
+          if (message.expectedDocument !== (tab.documentToken || 'document')) return { ok: false, submitted: false, error: 'Document changed' };
+          if (typeof submitGate === 'function') await submitGate(tab);
+          else if (submitGate) await submitGate;
           afterSubmit(tab);
           if (failSubmitFor.includes(siteIdFromUrl(tab.url))) {
             throw new Error('Simulated site failure');
           }
+          if (stopSubmitFor.includes(siteIdFromUrl(tab.url))) return { ok: false, submitted: false, error: 'Composer unavailable' };
           if (preserveDestinationFor.includes(siteIdFromUrl(tab.url))) {
-            return { ok: false, error: 'An existing draft was found', preserveDestination: true };
+            return { ok: false, submitted: false, error: 'An existing draft was found', preserveDestination: true };
           }
           records.submitted.push({
             tabId,
@@ -152,6 +158,8 @@ function createHarness(initialTabs, {
     console: { error() {}, log() {}, warn() {} },
     setTimeout,
     clearTimeout,
+    setInterval,
+    clearInterval,
     Date: { now },
   });
   context.globalThis = context;
@@ -204,7 +212,7 @@ test('the focus shortcut targets Relay and only identifies a genuine new tab for
   ]);
 });
 
-test('multi-service delivery reuses the first matching tab in the preferred window', async () => {
+test('multi-service delivery leaves existing chats alone and creates fresh destinations', async () => {
   const h = createHarness([
     launcherTab,
     { id: 10, windowId: 2, index: 0, url: 'https://chatgpt.com/c/other-window' },
@@ -214,8 +222,11 @@ test('multi-service delivery reuses the first matching tab in the preferred wind
   await h.request({ action: 'launch-prompt', prompt: 'hello', siteIds: ['chatgpt', 'claude'], multiple: true });
   const job = await h.waitForLauncher();
   assert.equal(job.result.ok, true);
-  assert.deepEqual(h.records.updated, [{ tabId: 12, url: 'https://chatgpt.com/' }]);
-  assert.deepEqual(h.records.created, [{ url: 'https://claude.ai/new', active: false, windowId: 1, id: 100 }]);
+  assert.deepEqual(h.records.updated, []);
+  assert.deepEqual(h.records.created.map(({ url, windowId, active }) => ({ url, windowId, active })), [
+    { url: 'https://chatgpt.com/', windowId: 1, active: false },
+    { url: 'https://claude.ai/new', windowId: 1, active: false },
+  ]);
   assert.equal(h.records.notifications.length, 0);
 });
 
@@ -232,7 +243,7 @@ test('single launcher uses only the initiating tab, with a recovery draft saved 
 });
 
 test('single launcher failure restores this tab to the launcher and retains the exact prompt', async () => {
-  const h = createHarness([launcherTab], {failSubmitFor:['claude']});
+  const h = createHarness([launcherTab], {stopSubmitFor:['claude']});
   await h.request({action:'launch-prompt', prompt:'keep this draft', siteIds:['claude']});
   const job = await h.waitForLauncher();
   assert.equal(job.result.ok, false);
@@ -243,7 +254,7 @@ test('single launcher failure restores this tab to the launcher and retains the 
   assert.equal(h.records.notifications.length, 1);
 });
 
-test('an unconfirmed Doubao submission uses launcher recovery without activating another tab', async () => {
+test('an unconfirmed Doubao submission retains the destination and restores the prompt via Back', async () => {
   const h = createHarness([launcherTab], { failSubmitFor: ['doubao'] });
   await h.request({ action: 'launch-prompt', prompt: 'keep my draft', siteIds: ['doubao'] });
   const job = await h.waitForLauncher();
@@ -252,16 +263,15 @@ test('an unconfirmed Doubao submission uses launcher recovery without activating
   assert.equal(job.prompt, 'keep my draft');
   assert.deepEqual(h.records.updated, [
     { tabId: 1, url: 'https://www.doubao.com/chat/' },
-    { tabId: 1, url: 'chrome-extension://test/newtab.html' },
   ]);
-  assert.match(h.records.notifications[0].message, /Could not confirm: Doubao/);
+  assert.match(h.records.notifications[0].message, /Check delivery: Doubao.*Use Back/);
 });
 
 test('multi-service delivery isolates failures and leaves the launcher tab intact', async () => {
   const h = createHarness([launcherTab], {failSubmitFor:['claude']});
   await h.request({action:'launch-prompt', prompt:'compare', siteIds:['chatgpt','claude','gemini','grok','deepseek','doubao'], multiple:true});
   const job = await h.waitForLauncher();
-  assert.deepEqual(Array.from(job.result.results.filter((item) => !item.ok), (item) => item.siteId), ['claude']);
+  assert.deepEqual(Array.from(job.result.results.filter((item) => item.status !== 'confirmed'), (item) => item.siteId), ['claude']);
   assert.equal(job.prompt, 'compare');
   assert.equal(h.records.created.length, 6);
   assert.equal(h.records.updated.some(update=>update.tabId===1), false);
@@ -375,7 +385,7 @@ test('Google search-tab failure does not stop selected AI deliveries', async () 
   const h=createHarness([launcherTab],{failCreateFor:['https://www.google.com/']});
   await h.request({action:'launch-prompt',prompt:'keep',siteIds:['google','chatgpt'],multiple:true});
   const job=await h.waitForLauncher();
-  assert.deepEqual(Array.from(job.result.results, (item) => [item.siteId, item.ok]), [['google', false], ['chatgpt', true]]);
+  assert.deepEqual(Array.from(job.result.results, (item) => [item.siteId, item.status === 'confirmed']), [['google', false], ['chatgpt', true]]);
   assert.equal(h.records.submitted.length,1);
   assert.equal(job.prompt,'keep');
 });
@@ -523,6 +533,36 @@ test('single delivery preserves an occupied destination and keeps the Relay reco
   assert.deepEqual(h.records.updated, [{ tabId: 1, url: 'https://chatgpt.com/' }]);
 });
 
+test('the adapter refuses dispatch into a replacement document at the same URL', async () => {
+  const h = createHarness([launcherTab], {
+    afterPing(tab) { tab.documentToken = 'replacement'; },
+  });
+  await h.request({ action: 'launch-prompt', prompt: 'Keep this request', siteIds: ['chatgpt'] });
+  const job = await h.waitForLauncher();
+  assert.equal(job.result.results[0].status, 'stopped');
+  assert.match(job.result.results[0].error, /Document changed/);
+  assert.deepEqual(h.records.submitted, []);
+});
+
+test('per-destination progress survives a worker restart during another send', async () => {
+  let releaseClaude;
+  const claudePending = new Promise((resolve) => { releaseClaude = resolve; });
+  const h = createHarness([launcherTab], {
+    submitGate: (tab) => tab.url.includes('claude.ai') ? claudePending : undefined,
+  });
+  await h.request({
+    action: 'launch-prompt', prompt: 'Compare', siteIds: ['chatgpt', 'claude'], multiple: true,
+  });
+  await new Promise(setImmediate);
+  const restarted = createHarness([launcherTab], { initialSession: h.session });
+  const { job } = await restarted.request({ action: 'launcher-job' });
+  assert.equal(job.state, 'interrupted');
+  assert.deepEqual(Array.from(job.result.results, ({ status }) => status), ['confirmed', 'unconfirmed']);
+  assert.equal(restarted.records.submitted.length, 0);
+  releaseClaude();
+  await h.waitForLauncher();
+});
+
 test('delivery rejects a different Gemini account and a Google AI Mode search with an existing query', async () => {
   const h = createHarness([launcherTab, { id: 2, windowId: 1, url: 'https://gemini.google.com/u/2/app/previous' }], {
     afterNavigate(tab) {
@@ -533,7 +573,7 @@ test('delivery rejects a different Gemini account and a Google AI Mode search wi
   await h.request({ action: 'launch-prompt', prompt: 'Keep this draft', siteIds: ['google', 'gemini'], multiple: true, attachments: [attachment] });
   const job = await h.waitForLauncher();
   assert.equal(job.result.ok, false);
-  assert.equal(job.result.results.every((item) => !item.ok), true);
+  assert.equal(job.result.results.every((item) => item.status !== 'confirmed'), true);
   assert.equal(job.prompt, 'Keep this draft');
   assert.deepEqual(h.records.submitted, []);
 });

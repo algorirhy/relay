@@ -32,7 +32,7 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
     closest() { return ['textarea', 'input', 'select'].includes(this.tagName) || this.attributes.contenteditable !== undefined ? this : null; }
     requestSubmit() { this.submitCount = (this.submitCount || 0) + 1; this.emit('submit'); }
   }
-  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'multiple-mode', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
+  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'delivery-actions', 'multiple-mode', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
   const grid = new Element();
   const focusShortcut = new Element();
   focusShortcut.hidden = true;
@@ -64,6 +64,7 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
     URL,
     File,
     atob,
+    setTimeout, clearTimeout,
     document,
     FileReader: class {
       readAsDataURL(file) {
@@ -89,7 +90,7 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
         async sendMessage(message) {
           records.messages.push(JSON.parse(JSON.stringify(message)));
           if (message.action === 'launcher-job') {
-            if (job?.id === 'test-job' && pollFailures > 0) {
+            if (job?.state === 'pending' && pollFailures > 0) {
               pollFailures -= 1;
               throw new Error('Worker unavailable');
             }
@@ -99,7 +100,7 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
           if (message.action === 'launch-prompt') {
             if (submitGate) await submitGate;
             if (rejectLaunch) return {accepted:false,error:'Delivery was not accepted. Nothing was sent.'};
-            job={id:'test-job',state:'pending',prompt:message.prompt,siteIds:message.siteIds,multiple:message.multiple};
+            job={id:message.requestId,state:'pending',prompt:message.prompt,siteIds:message.siteIds,multiple:message.multiple};
             if (loseAcknowledgement) throw new Error('The message port closed');
             return {accepted:true,jobId:job.id};
           }
@@ -200,6 +201,8 @@ test('each AI requests automatic delivery of the exact prompt without a clipboar
     h.elements['launcher-form'].emit('submit');
     await h.settle();
     const sent = h.records.messages.filter(message=>message.action==='launch-prompt');
+    assert.match(sent[0].requestId, /^relay-/);
+    delete sent[0].requestId;
     assert.deepEqual(sent,[{action:'launch-prompt',prompt:'  你好 / こんにちは\nExplain this & that?  ',multiple:false,siteIds:[site.id]}]);
     assert.deepEqual(h.records.copied, []);
     assert.deepEqual(h.records.navigated, [], 'The background owns AI navigation');
@@ -361,7 +364,7 @@ test('failed and interrupted tasks restore the draft and mode without resending'
     assert.equal(h.elements['multiple-mode'].checked,true);
     assert.equal(h.elements['copy-prompt'].hidden,false);
     assert.equal(h.records.messages.some(message=>message.action==='launch-prompt'),false);
-    assert.match(h.elements.status.textContent,state==='complete'?/Could not confirm/:/interrupted/);
+    assert.match(h.elements.status.textContent,/Check delivery/);
   }
 });
 
@@ -487,7 +490,8 @@ test('invalid file selections and read errors leave the draft editable without l
 test('retrying a restored draft keeps its recovery record if the worker refuses the send', async () => {
   const h = await createHarness({
     rejectLaunch: true,
-    initialJob: { id: 'previous', state: 'interrupted', siteIds: ['chatgpt'], multiple: false, prompt: 'Keep me' },
+    initialJob: { id: 'previous', state: 'complete', siteIds: ['chatgpt'], multiple: false, prompt: 'Keep me',
+      result: { ok: false, results: [{ siteId: 'chatgpt', name: 'ChatGPT', status: 'stopped', error: 'Before submit' }] } },
   });
   h.elements['launcher-form'].emit('submit');
   await h.settle();
@@ -510,14 +514,47 @@ test('a failed status read keeps an accepted submission locked until the next po
   assert.equal(h.elements.prompt.disabled, false);
 });
 
-test('a missing acknowledgement leaves delivery uncertain and keeps the prompt available', async () => {
+test('a missing acknowledgement reconnects to the same job without submitting twice', async () => {
   const h = await createHarness({ loseAcknowledgement: true });
   h.choose('claude');
   h.type('Keep this prompt');
   h.elements['launcher-form'].emit('submit');
   await h.settle();
-  assert.match(h.elements.status.textContent, /Could not confirm whether delivery started/);
+  assert.match(h.elements.status.textContent, /Opening fresh chats/);
   assert.equal(h.elements.prompt.value, 'Keep this prompt');
-  assert.equal(h.elements['copy-prompt'].hidden, false);
+  assert.equal(h.elements.prompt.disabled, true);
   assert.equal(h.records.messages.filter((message) => message.action === 'launch-prompt').length, 1);
+});
+
+test('after partial delivery Enter retries only destinations that stopped before sending', async () => {
+  const h = await createHarness();
+  h.toggle(true);
+  h.type('Compare answers');
+  h.elements['launcher-form'].emit('submit');
+  await h.settle();
+  await h.finish({ ok: false, results: [
+    { siteId: 'chatgpt', name: 'ChatGPT', status: 'confirmed' },
+    { siteId: 'claude', name: 'Claude', status: 'stopped', error: 'Unavailable' },
+    { siteId: 'gemini', name: 'Gemini', status: 'unconfirmed', tabId: 12 },
+  ] });
+  assert.match(h.elements.status.textContent, /Sent to ChatGPT/);
+  const button = h.elements['delivery-actions'].children.find(({ textContent }) => textContent === 'Open Gemini');
+  button.emit('click');
+  assert.ok(h.records.messages.some(({ action, siteId }) => action === 'open-delivery-tab' && siteId === 'gemini'));
+  h.elements['launcher-form'].emit('submit');
+  await h.settle();
+  assert.deepEqual(h.records.messages.filter(({ action }) => action === 'launch-prompt')[1].siteIds, ['claude']);
+});
+
+test('returning to Relay after an unconfirmed single send requires an explicit retry', async () => {
+  const h = await createHarness({ initialJob: {
+    id: 'restored', state: 'complete', prompt: 'May have been sent', siteIds: ['chatgpt'], multiple: false,
+    result: { ok: false, results: [{ siteId: 'chatgpt', name: 'ChatGPT', status: 'unconfirmed' }] },
+  } });
+  assert.equal(h.elements['submit-button'].disabled, true);
+  h.elements['launcher-form'].emit('submit');
+  assert.equal(h.records.messages.some(({ action }) => action === 'launch-prompt'), false);
+  h.elements['delivery-actions'].children[0].emit('click');
+  await h.settle();
+  assert.equal(h.records.messages.filter(({ action }) => action === 'launch-prompt').length, 1);
 });

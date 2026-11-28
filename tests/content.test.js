@@ -11,7 +11,13 @@ const contentSource = fs.readFileSync(
 const attachmentSource = fs.readFileSync(path.resolve(__dirname, '..', 'attachments.js'), 'utf8');
 const draftsSource = fs.readFileSync(path.resolve(__dirname, '..', 'drafts.js'), 'utf8');
 
-function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialPrompt = '', changedOnClick, editedOnClick, navigateOnUpload, google = false, leaveAiModeOnSend = false, richText = false, execCommandWorks = true, uploadDuration = 0, confirmationDelay = 0, navigateWhileUploading = false, sendReadyAfter = 0 } = {}) {
+function createHarness({
+  confirmOnClick = 1, acceptedFileTypes = [], initialPrompt = '', changedOnClick, editedOnClick,
+  navigateOnUpload, google = false, leaveAiModeOnSend = false, richText = false,
+  execCommandWorks = true, uploadDuration = 0, confirmationDelay = 0, navigateWhileUploading = false,
+  sendReadyAfter = 0, focusSendOnClick = false, inputEventOnClick, delayPromptRender = false,
+  keepPromptOnConfirm = false, initialAttachments = [], showUploads = true,
+} = {}) {
   let clock = 0;
   let clickCount = 0;
   let runtimeMessageListener;
@@ -20,17 +26,23 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
   let selectedEditor;
   let uploadReadyAt = 0;
   let confirmationAt = Infinity;
-  let messageCount = 0;
+  const messages = [];
+  let uploadedNames = [...initialAttachments];
+  let pendingMessage;
+  let renderPrompt;
   const clickTimes = [];
 
   function advanceClock(milliseconds) {
     clock += milliseconds;
+    renderPrompt?.();
+    renderPrompt = null;
     if (navigateWhileUploading && uploads.length && clock < uploadReadyAt) {
       window.location.href = 'https://chatgpt.com/c/user-navigation';
     }
     if (clock >= confirmationAt) {
       editor.value = '';
-      messageCount += 1;
+      messages.push({ textContent: pendingMessage });
+      uploadedNames = [];
       confirmationAt = Infinity;
     }
   }
@@ -48,7 +60,7 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
     getClientRects() { return [{}]; }
     matches() { return false; }
     closest(selector) { return selector === 'form' ? composer : null; }
-    focus() {}
+    focus() { document.activeElement = this; }
     addEventListener(event, listener) { this.listeners.set(event, listener); }
     removeEventListener(event) { this.listeners.delete(event); }
     dispatchEvent(event) { this.listeners.get(event.type)?.(event); return true; }
@@ -61,7 +73,10 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
     }
 
     get value() { return this._value; }
-    set value(value) { this._value = String(value); }
+    set value(value) {
+      if (delayPromptRender && value) renderPrompt = () => { this._value = String(value); };
+      else this._value = String(value);
+    }
     select() {}
   }
 
@@ -76,6 +91,7 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
       if (event.type === 'change') {
         uploads.push([this.accept, Array.from(this.files, (file) => file.name)]);
         uploadReadyAt = clock + uploadDuration;
+        if (showUploads) uploadedNames = [...uploadedNames, ...Array.from(this.files, ({ name }) => name)];
         if (navigateOnUpload) window.location.href = 'https://chatgpt.com/c/other';
       }
       return true;
@@ -106,7 +122,7 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
     }
 
     matches(selector) { return selector === '.ProseMirror'; }
-    focus() { selectedEditor = this; }
+    focus() { super.focus(); selectedEditor = this; }
     replaceChildren(fragment) { this.childNodes = fragment.childNodes; }
     get innerText() {
       // Chromium adds paragraph separators to the text exposed by Grok's editor.
@@ -129,12 +145,21 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
   const uploadProgress = new FakeElement();
   const composer = {
     querySelector: () => null,
-    querySelectorAll: () => clock < uploadReadyAt ? [uploadProgress] : [],
+    querySelectorAll(selector) {
+      if (selector === '#send') return [sendButton];
+      if (selector === '[aria-busy="true"], [role="progressbar"]') return clock < uploadReadyAt ? [uploadProgress] : [];
+      if (selector === '[data-file-name], [data-filename]') {
+        return uploadedNames.map((name) => ({ textContent: name, getAttribute: () => null }));
+      }
+      return [];
+    },
   };
   sendButton.click = () => {
     clickCount += 1;
     clickTimes.push(clock);
     sentPrompts.push(editor.value);
+    if (focusSendOnClick) sendButton.focus();
+    if (inputEventOnClick) editor.dispatchEvent(inputEventOnClick);
     if (leaveAiModeOnSend) window.location.href = 'https://www.google.com/search';
     if (changedOnClick !== undefined) {
       editor.value = changedOnClick;
@@ -145,10 +170,15 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
       editor = createEditor();
       editor.value = editedOnClick;
     } else if (clickCount >= confirmOnClick) {
-      if (confirmationDelay) confirmationAt = clock + confirmationDelay;
+      const message = editor.value || uploadedNames.join('\n');
+      if (confirmationDelay) {
+        pendingMessage = message;
+        confirmationAt = clock + confirmationDelay;
+      }
       else {
-        editor.value = '';
-        messageCount += 1;
+        if (!keepPromptOnConfirm) editor.value = '';
+        messages.push({ textContent: message });
+        uploadedNames = [];
       }
     }
   };
@@ -163,7 +193,7 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
   };
 
   const document = {
-    hasFocus: () => false,
+    hasFocus: () => focusSendOnClick,
     body: {
       get innerText() { return clickCount ? '' : uploads.flatMap(([, names]) => names).join(' '); },
     },
@@ -171,7 +201,7 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
       if (selector === '#editor') return [editor];
       if (selector === '#send') return [sendButton];
       if (selector === 'input[type="file"]') return fileInputs;
-      if (selector === '[data-message-author-role="user"]') return Array.from({ length: messageCount }, () => ({}));
+      if (selector === '[data-message-author-role="user"]') return messages;
       return [];
     },
     addEventListener() {},
@@ -258,8 +288,10 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
 
   async function submit(prompt, attachments = []) {
     return new Promise((resolve) => {
+      let expectedDocument;
+      runtimeMessageListener({ action: 'ping' }, {}, (response) => { expectedDocument = response.documentToken; });
       const keepChannelOpen = runtimeMessageListener(
-        { action: 'submit-prompt', prompt, attachments },
+        { action: 'submit-prompt', prompt, attachments, expectedDocument, expiresAt: clock + 360000 },
         {},
         resolve,
       );
@@ -271,6 +303,7 @@ function createHarness({ confirmOnClick = 2, acceptedFileTypes = [], initialProm
     submit,
     clickCount: () => clickCount,
     prompt: () => editor.value,
+    sendHasFocus: () => document.activeElement === sendButton,
     uploads,
     sentPrompts,
     clickTimes,
@@ -292,32 +325,61 @@ test('rich-text fallback preserves multiple consecutive blank paragraphs', async
   assert.deepEqual(harness.sentPrompts, [prompt]);
 });
 
-test('rich-text delivery rejects changed line breaks before retrying', async () => {
+test('rich-text delivery leaves the draft alone if the editor was replaced', async () => {
   const harness = createHarness({ richText: true, editedOnClick: 'First\nLast' });
   const result = await harness.submit('First\n\nLast');
   assert.equal(result.ok, false);
-  assert.match(result.error, /another draft/);
+  assert.equal(result.submitted, true);
   assert.equal(harness.clickCount(), 1);
   assert.equal(harness.prompt(), 'First\nLast');
 });
 
-test('content delivery retries once when the first click has no submission evidence', async () => {
-  const harness = createHarness({ confirmOnClick: 2 });
-  const response = await harness.submit('retry me');
-
+test('a slow text submission confirms without a second click', async () => {
+  const harness = createHarness({ confirmationDelay: 6500 });
+  const response = await harness.submit('wait for me');
   assert.equal(response.ok, true);
   assert.equal(response.method, 'button');
-  assert.equal(harness.clickCount(), 2);
+  assert.equal(harness.clickCount(), 1);
 });
 
-test('content delivery reports failure after two clicks without submission evidence', async () => {
+test('a clicked but unconfirmed delivery leaves the original draft available for review', async () => {
   const harness = createHarness({ confirmOnClick: Infinity });
-  const response = await harness.submit('fail clearly');
-
+  const response = await harness.submit('Review this draft');
   assert.equal(response.ok, false);
-  assert.match(response.error, /did not confirm/);
-  assert.equal(harness.clickCount(), 2);
+  assert.equal(response.submitted, true);
+  assert.equal(harness.clickCount(), 1);
+  assert.equal(harness.prompt(), 'Review this draft');
+});
+
+test('focus changes and no-op input events do not leave text after confirmed delivery', async () => {
+  const harness = createHarness({
+    richText: true, focusSendOnClick: true, keepPromptOnConfirm: true,
+    inputEventOnClick: { type: 'input', isTrusted: false },
+  });
+  assert.equal((await harness.submit('First message')).ok, true);
+  assert.equal(harness.sendHasFocus(), true);
   assert.equal(harness.prompt(), '');
+  assert.equal((await harness.submit('Second message')).ok, true);
+  assert.deepEqual(harness.sentPrompts, ['First message', 'Second message']);
+});
+
+test('a prompt that appears after the initial write can still be verified and cleaned up', async () => {
+  const harness = createHarness({ delayPromptRender: true, keepPromptOnConfirm: true });
+  const response = await harness.submit('Delayed draft');
+  assert.equal(response.ok, true);
+  assert.deepEqual(harness.sentPrompts, ['Delayed draft']);
+  assert.equal(harness.prompt(), '');
+});
+
+test('a user input event retains a draft even when its final text matches the Relay prompt', async () => {
+  const harness = createHarness({
+    confirmOnClick: Infinity,
+    inputEventOnClick: { type: 'input', isTrusted: true },
+  });
+  const response = await harness.submit('Edited draft');
+  assert.equal(response.ok, false);
+  assert.equal(response.preserveDestination, true);
+  assert.equal(harness.prompt(), 'Edited draft');
 });
 
 test('a prompt already in the destination blocks text and file delivery without changing the draft', async () => {
@@ -366,7 +428,7 @@ test('a replaced composer containing a changed draft is neither confirmed nor ov
   const harness = createHarness({ editedOnClick: 'An unsent edit' });
   const result = await harness.submit('My first draft');
   assert.equal(result.ok, false);
-  assert.match(result.error, /another draft/);
+  assert.equal(result.submitted, true);
   assert.equal(harness.clickCount(), 1);
 });
 
@@ -376,7 +438,7 @@ test('a send with files is not repeated when the page gives no confirmation', as
     name: 'notes.txt', type: 'text/plain', lastModified: 0, dataUrl: 'data:text/plain;base64,YQ==',
   }]);
   assert.equal(result.ok, false);
-  assert.match(result.error, /did not confirm/);
+  assert.equal(result.submitted, true);
   assert.equal(harness.clickCount(), 1);
 });
 
@@ -409,7 +471,7 @@ test('an upload deadline stops the send and clears the text Relay inserted', asy
     name: 'notes.txt', type: 'text/plain', dataUrl: 'data:text/plain;base64,YQ==',
   }]);
   assert.equal(result.ok, false);
-  assert.match(result.error, /ready.*two minutes/);
+  assert.match(result.error, /requested files ready/);
   assert.equal(harness.clickCount(), 0);
   assert.equal(harness.prompt(), '');
 });
@@ -437,7 +499,7 @@ test('leaving the original conversation after one upload prevents further files 
   assert.equal(harness.clickCount(), 0);
 });
 
-test('Google AI Mode confirms a cleared draft only while still on an AI Mode page', async () => {
+test('Google AI Mode confirms a matching message only while still on an AI Mode page', async () => {
   const attachment = { name: 'notes.txt', type: 'text/plain', dataUrl: 'data:text/plain;base64,YQ==' };
   for (const leaveAiModeOnSend of [false, true]) {
     const harness = createHarness({
@@ -465,7 +527,7 @@ test('Google AI Mode reports unavailable Send and clears only the inserted text'
   const image = { name: 'example.png', type: 'image/png', dataUrl: 'data:image/png;base64,YQ==' };
   const result = await harness.submit('What is in this image?', [image]);
   assert.equal(result.ok, false);
-  assert.match(result.error, /did not expose an enabled Send button/);
+  assert.match(result.error, /requested files ready/);
   assert.equal(harness.clickCount(), 0);
   assert.equal(harness.prompt(), '');
   assert.deepEqual(harness.uploads, [['.png', ['example.png']]]);
@@ -479,11 +541,40 @@ test('text-only chat waits for a temporarily disabled Send button', async () => 
   assert.ok(harness.clickTimes[0] >= 1500);
 });
 
-test('text-only chat falls back when Send stays unavailable', async () => {
+test('text-only chat stops before submitting if Send stays unavailable', async () => {
   const harness = createHarness({ sendReadyAfter: Infinity });
   const result = await harness.submit('Keep this draft');
   assert.equal(result.ok, false);
-  assert.match(result.error, /did not confirm that the message was submitted/);
+  assert.equal(result.submitted, false);
+  assert.match(result.error, /enabled Send button/);
   assert.equal(harness.clickCount(), 0);
   assert.equal(harness.prompt(), '');
+});
+
+test('a text-only request stops before touching an attachment-only website draft', async () => {
+  const harness = createHarness({ initialAttachments: ['existing.pdf'] });
+  const response = await harness.submit('New question');
+  assert.equal(response.submitted, false);
+  assert.equal(response.preserveDestination, true);
+  assert.match(response.error, /already contains attachments/);
+  assert.equal(harness.clickCount(), 0);
+  assert.equal(harness.prompt(), '');
+});
+
+test('a request with a rejected upload cannot silently send just the text', async () => {
+  const harness = createHarness({ acceptedFileTypes: ['.txt'], showUploads: false });
+  const file = { name: 'notes.txt', type: 'text/plain', dataUrl: 'data:text/plain;base64,YQ==' };
+  const response = await harness.submit('Read the file', [file]);
+  assert.equal(response.submitted, false);
+  assert.match(response.error, /requested files ready/);
+  assert.equal(harness.clickCount(), 0);
+  assert.equal(harness.prompt(), '');
+});
+
+test('a clearing input alone never confirms a submitted message', async () => {
+  const harness = createHarness({ confirmOnClick: Infinity, changedOnClick: '' });
+  const response = await harness.submit('This never appears in the thread');
+  assert.equal(response.ok, false);
+  assert.equal(response.submitted, true);
+  assert.equal(harness.clickCount(), 1);
 });

@@ -7,15 +7,7 @@
   const LOG_PREFIX = '[Relay]';
   const IS_MAC = navigator.platform.toUpperCase().includes('MAC');
   const ATTACHMENT_TIMEOUT_MS = 120000;
-  const USER_MESSAGE_SELECTORS = [
-    '[data-message-author-role="user"]',
-    '[data-testid="user-message"]',
-    '[data-testid*="user-message" i]',
-    'user-query',
-    '.user-query',
-    '[class*="user-message" i]',
-    '[class*="userMessage"]',
-  ];
+  const documentToken = Math.random().toString(36).slice(2);
 
   function currentSite() {
     return RelaySites.findSiteByUrl(window.location.href);
@@ -45,10 +37,10 @@
     return window.getComputedStyle(element).pointerEvents !== 'none';
   }
 
-  function findVisibleElement(selectors, predicate = isVisible) {
+  function findVisibleElement(selectors, predicate = isVisible, root = document) {
     for (const selector of selectors) {
       try {
-        const matches = [...document.querySelectorAll(selector)]
+        const matches = [...root.querySelectorAll(selector)]
           .filter(predicate)
           .sort((left, right) => (
             right.getBoundingClientRect().bottom - left.getBoundingClientRect().bottom
@@ -266,7 +258,7 @@
   }
 
   async function fillPrompt(editor, prompt, url) {
-    RelayDrafts.requireAvailable(editor, '', readEditorText);
+    RelayDrafts.requireEmptyText(editor, readEditorText);
     const text = prompt.trim();
     if (!text) return null;
 
@@ -276,40 +268,71 @@
       setContentEditableValue(editor, prompt);
     }
 
-    requireDestination(url);
-    if (editor.isConnected && readEditorText(editor).trim() === text) {
-      return RelayDrafts.trackInserted(editor, readEditorText, (target) => {
-        if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
-          setNativeInputValue(target, '');
-        } else {
-          setContentEditableValue(target, '');
-        }
-      });
-    }
-
     const deadline = Date.now() + 2000;
     while (Date.now() < deadline) {
       requireDestination(url);
-      if (editor.isConnected && readEditorText(editor).trim() === text) return null;
+      if (editor.isConnected && readEditorText(editor).trim() === text) {
+        return RelayDrafts.trackInserted(editor, readEditorText, (target) => {
+          if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
+            setNativeInputValue(target, '');
+          } else {
+            setContentEditableValue(target, '');
+          }
+        });
+      }
       await delay(100);
     }
 
-    throw new Error('The message input did not accept the prompt.');
+    const error = new Error('The message input did not accept the prompt.');
+    error.preserveDestination = !editor.isConnected || Boolean(readEditorText(editor).trim());
+    throw error;
   }
 
-  async function waitForSendButton(site, timeoutMs = 6000, { url, waitForUploads = false } = {}) {
-    const deadline = Date.now() + timeoutMs;
+  function composerRoot(site, editor) {
+    const form = editor.closest('form');
+    if (form) return form;
+    let container = editor.parentElement;
+    for (let depth = 0; container && depth < 6; depth += 1, container = container.parentElement) {
+      if (container === document.body) break;
+      if (findVisibleElement(site.sendSelectors, isVisible, container)) return container;
+    }
+    return editor.closest('[data-testid="composer"], [data-composer], .input-area') || editor.parentElement;
+  }
+
+  function attachmentsReady(composer, files) {
+    const uploadArea = composer?.querySelector('[data-composer-attachments]') || composer;
+    return RelayDrafts.attachmentsMatch(composer, files) && ![...uploadArea.querySelectorAll(
+      '[aria-busy="true"], [role="progressbar"]',
+    )].some(isVisible);
+  }
+
+  async function waitForUploadedEditor(site, url, files, deadline) {
+    while (Date.now() < deadline) {
+      requireDestination(url);
+      const editor = findVisibleElement(site.inputSelectors, isPromptEditor);
+      if (editor) {
+        RelayDrafts.requireEmptyText(editor, readEditorText);
+        if (attachmentsReady(composerRoot(site, editor), files)) return editor;
+      }
+      await delay(150);
+    }
+    throw new Error('The destination did not show all requested files ready to send.');
+  }
+
+  async function waitForSendButton(site, editor, url, files, deadline) {
     let readyButton = null;
     let readySince = 0;
     while (Date.now() < deadline) {
-      if (url) requireDestination(url);
-      const button = findVisibleElement(site.sendSelectors, isEnabled);
-      if (!waitForUploads && button) return button;
-      const editor = waitForUploads ? findVisibleElement(site.inputSelectors, isPromptEditor) : null;
-      const composer = editor && (editor.closest('form') || editor.parentElement);
-      const uploadArea = composer?.querySelector('[data-composer-attachments]') || composer;
-      const uploading = uploadArea && [...uploadArea.querySelectorAll('[aria-busy="true"], [role="progressbar"]')].some(isVisible);
-      if (button && editor && !uploading) {
+      requireDestination(url);
+      if (!editor.isConnected) {
+        const error = new Error('The message input changed before sending.');
+        error.preserveDestination = true;
+        throw error;
+      }
+      const composer = composerRoot(site, editor);
+      const button = composer && findVisibleElement(site.sendSelectors, isEnabled, composer);
+      if (!files.length && button) return button;
+      if (button && attachmentsReady(composer, files)) {
         if (readyButton !== button) {
           readyButton = button;
           readySince = Date.now();
@@ -323,13 +346,14 @@
     return null;
   }
 
-  function findFileInput(files) {
-    return [...document.querySelectorAll('input[type="file"]')]
+  function findFileInput(files, composer) {
+    const compatible = [...document.querySelectorAll('input[type="file"]')]
       .filter((element) => !element.disabled && files.every((file) => RelayAttachments.inputAcceptsFile(element, file)))
       .sort((left, right) => (
         Number(right.multiple) - Number(left.multiple) ||
         Number(!right.accept) - Number(!left.accept)
-      ))[0] || null;
+      ));
+    return compatible.find((input) => composer?.contains?.(input)) || (compatible.length === 1 ? compatible[0] : null);
   }
 
   function matchesAnySelector(element, selectors) {
@@ -382,21 +406,22 @@
 
   async function waitForFileInput(site, files, editor, url, timeoutMs = 6000) {
     requireDestination(url);
-    let input = findFileInput(files);
+    const composer = composerRoot(site, editor);
+    let input = findFileInput(files, composer);
     if (input) return input;
 
     const clickedKnownControl = tryClickSelectors(site.attachmentButtonSelectors);
     if (!clickedKnownControl) tryClickNearbyAttachmentButton(editor, site);
     await delay(350);
     requireDestination(url);
-    input = findFileInput(files);
+    input = findFileInput(files, composer);
     if (input) return input;
 
     tryClickByText(site.attachmentButtonTexts);
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       requireDestination(url);
-      input = findFileInput(files);
+      input = findFileInput(files, composer);
       if (input) return input;
       await delay(150);
     }
@@ -416,16 +441,7 @@
     input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
   }
 
-  async function attachFiles(site, attachments, editor, url) {
-    if (!attachments.length) return;
-
-    if (site.id === 'gemini') {
-      await requestPageMainWorld(site.id, 'page-attach', { url, attachments }, 30000);
-      await delay(1800);
-      return;
-    }
-
-    const files = attachments.map(RelayAttachments.decode);
+  async function attachFiles(site, files, editor, url) {
     // Prefer one upload when a control accepts the whole batch.
     const input = await waitForFileInput(site, files, editor, url);
     requireDestination(url);
@@ -447,28 +463,6 @@
       setInputFiles(singleInput, [file]);
       await delay(500);
     }
-  }
-
-  function submitWithEnter(editor) {
-    const eventInit = {
-      key: 'Enter',
-      code: 'Enter',
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      shiftKey: false,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      keyCode: 13,
-      which: 13,
-      charCode: 13,
-    };
-
-    editor.focus();
-    editor.dispatchEvent(new KeyboardEvent('keydown', eventInit));
-    editor.dispatchEvent(new KeyboardEvent('keypress', eventInit));
-    editor.dispatchEvent(new KeyboardEvent('keyup', eventInit));
   }
 
   function requestPageMainWorld(siteId, action, payload, timeoutMs) {
@@ -498,6 +492,7 @@
         else {
           const error = new Error(event.data.error || `${siteId} rejected the request.`);
           error.preserveDestination = event.data.preserveDestination === true;
+          error.submitted = event.data.submitted;
           reject(error);
         }
       }
@@ -513,19 +508,7 @@
     });
   }
 
-  function userMessageCount() {
-    const messages = new Set();
-    for (const selector of USER_MESSAGE_SELECTORS) {
-      try {
-        for (const element of document.querySelectorAll(selector)) messages.add(element);
-      } catch (_error) {
-        // Ignore selectors that become invalid after a site update.
-      }
-    }
-    return messages.size;
-  }
-
-  async function submitGoogleAiMode(prompt, attachments) {
+  async function submitGoogleAiMode(prompt, attachments, delivery) {
     const site = RelaySites.google;
     const url = window.location.href;
     if (!prompt.trim() || !attachments.length) throw new Error('Google AI Mode needs a question with the files.');
@@ -535,19 +518,12 @@
       throw new Error('Google AI Mode input is unavailable. Check that AI Mode is enabled for your account.');
     });
     requireDestination(url);
-    RelayDrafts.requireAvailable(editor, '', readEditorText);
+    RelayDrafts.requireEmptyText(editor, readEditorText);
     const files = attachments.map(RelayAttachments.decode);
-    const previewCount = () => {
-      const labels = files.filter(({ name }) => document.body.innerText.includes(name)).length;
-      const thumbnails = document.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]').length;
-      const controls = document.querySelectorAll(
-        'button[aria-label*="Remove" i], button[aria-label*="削除"], button[aria-label*="移除"]',
-      ).length;
-      // One file can have both a thumbnail and a remove control.
-      return Math.max(labels, thumbnails, controls);
-    };
-    const initialPreviews = previewCount();
-    const upload = findFileInput(files);
+    const composer = composerRoot(site, editor);
+    RelayDrafts.requireEmptyAttachments(composer);
+    delivery.preserveDestination = true;
+    const upload = findFileInput(files, composer);
     if (upload && (upload.multiple || files.length === 1)) {
       setInputFiles(upload, files);
     } else {
@@ -559,122 +535,59 @@
       editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
     }
 
-    const deadline = Date.now() + 20000;
-    while (Date.now() < deadline && previewCount() - initialPreviews < files.length) {
+    const method = await fillAndSend(site, editor, prompt, files, url, delivery, 30000);
+    return { ok: true, method };
+  }
+
+  async function fillAndSend(site, editor, prompt, files, url, delivery, readyTimeout) {
+    const readyBy = Date.now() + readyTimeout;
+    if (files.length) editor = await waitForUploadedEditor(site, url, files, readyBy);
+    const draft = await fillPrompt(editor, prompt, url);
+    return RelayDrafts.withCleanup(() => draft, delivery, async () => {
+      await delay(150);
+      const send = await waitForSendButton(site, editor, url, files, readyBy);
       requireDestination(url);
-      await delay(200);
-    }
-    requireDestination(url);
-    if (previewCount() - initialPreviews < files.length) {
-      throw new Error('Google AI Mode did not show all files. Add them directly in Google AI Mode.');
-    }
-    const liveEditor = await waitForPromptEditor(site, url, 6000);
-    requireDestination(url);
-    const cleanup = await fillPrompt(liveEditor, prompt, url);
-    return RelayDrafts.withCleanup(cleanup, async () => {
-      const send = await waitForSendButton(site, 10000, { url });
-      requireDestination(url);
-      if (liveEditor.isConnected) RelayDrafts.requireAvailable(liveEditor, prompt, readEditorText);
-      if (!send) throw new Error('Google AI Mode did not expose an enabled Send button.');
-      if (!liveEditor.isConnected || readEditorText(liveEditor).trim() !== prompt.trim() ||
-          previewCount() - initialPreviews < files.length) {
-        throw new Error('The Google AI Mode draft changed before sending.');
+      if (findVisibleElement(site.inputSelectors, isPromptEditor) !== editor ||
+          (draft ? !draft.owns() : Boolean(readEditorText(editor).trim()))) {
+        delivery.preserveDestination = true;
+        throw new Error('The message input changed before sending.');
       }
-      const initialMessages = userMessageCount();
+      if (!delivery.canSubmit()) throw new Error('The destination took too long to become ready.');
+      if (!files.length) RelayDrafts.requireEmptyAttachments(composerRoot(site, editor));
+      if (!isEnabled(send)) {
+        throw new Error(files.length ? 'The destination did not show all requested files ready to send.'
+          : 'The destination did not show an enabled Send button.');
+      }
+      if (files.length && !RelayDrafts.attachmentsMatch(composerRoot(site, editor), files)) {
+        throw new Error('The attachments changed before sending.');
+      }
+
+      const before = RelayDrafts.matchingMessageCount(prompt, files);
+      delivery.submitted = true;
       send.click();
-      const submissionDeadline = Date.now() + 6000;
-      while (Date.now() < submissionDeadline) {
-        if (window.location.href !== url) {
-          if (RelaySites.isGoogleAiPage(window.location.href)) return { ok: true, method: 'button' };
-          break;
-        }
-        const current = findVisibleElement(site.inputSelectors, isPromptEditor);
-        if (userMessageCount() > initialMessages ||
-            (current && !readEditorText(current).trim() && previewCount() <= initialPreviews)) {
-          return { ok: true, method: 'button' };
-        }
+
+      const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 15000);
+      while (Date.now() < deadline) {
+        if ((site.id === 'google' ? RelaySites.isGoogleAiPage(window.location.href) : currentSite()?.id === site.id) &&
+            RelayDrafts.matchingMessageCount(prompt, files) > before) return 'button';
         await delay(100);
       }
-      throw new Error('Google AI Mode did not confirm that the files and question were submitted.');
+      throw new Error(`${site.name} did not show the submitted message. Check the destination before retrying.`);
     });
   }
 
-  function hasSubmissionEvidence(site, snapshot) {
-    const url = window.location.href;
-    if (url !== snapshot.url) return currentSite()?.id === site.id;
-    if (userMessageCount() > snapshot.userMessageCount) return true;
-
-    // Replacing the composer or disabling Send can happen during a rerender.
-    return Boolean(snapshot.text && snapshot.editor.isConnected && !readEditorText(snapshot.editor).trim());
-  }
-
-  async function waitForSubmissionEvidence(site, snapshot, timeoutMs) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (hasSubmissionEvidence(site, snapshot)) return true;
-      await delay(100);
+  async function submitPrompt({ prompt, attachments: serializedAttachments = [], expectedUrl, expectedDocument, expiresAt }, delivery) {
+    if (expectedDocument !== documentToken) {
+      delivery.preserveDestination = true;
+      throw new Error('The destination document changed before sending.');
     }
-    return false;
-  }
-
-  async function performSubmissionAttempt(site, draft, hasAttachments) {
-    const sendButton = await waitForSendButton(site, hasAttachments ? ATTACHMENT_TIMEOUT_MS : 6000, {
-      url: hasAttachments ? draft.url : undefined, waitForUploads: hasAttachments,
-    });
-    // A delayed first attempt can finish while waiting for Send to become ready.
-    if (draft.previousAttempt && hasSubmissionEvidence(site, draft.previousAttempt)) {
-      return { confirmed: true, method: draft.previousAttempt.method };
-    }
-    const editor = findVisibleElement(site.inputSelectors, isPromptEditor);
-    requireDestination(draft.url);
-    if (editor) RelayDrafts.requireAvailable(editor, draft.text, readEditorText);
-    if (!editor || readEditorText(editor).trim() !== draft.text) {
-      throw new Error('The draft changed before sending.');
-    }
-    if (hasAttachments && !sendButton) {
-      throw new Error(`${site.name} did not become ready to send the attachments within two minutes. Check the destination before retrying.`);
-    }
-
-    const snapshot = { url: draft.url, editor, text: draft.text, userMessageCount: userMessageCount() };
-    let method;
-    if (sendButton) {
-      sendButton.click();
-      method = 'button';
-    } else {
-      const form = editor.closest('form');
-      if (form?.requestSubmit) {
-        form.requestSubmit();
-        method = 'form';
-      } else {
-        submitWithEnter(editor);
-        method = 'enter';
-      }
-    }
-
-    return {
-      confirmed: await waitForSubmissionEvidence(site, snapshot, hasAttachments ? ATTACHMENT_TIMEOUT_MS : 6000),
-      snapshot: { ...snapshot, method },
-      method,
-    };
-  }
-
-  async function sendPrompt(site, draft, hasAttachments) {
-    const first = await performSubmissionAttempt(site, draft, hasAttachments);
-    if (first.confirmed) return first.method;
-    if (!hasAttachments) {
-      const second = await performSubmissionAttempt(site, { ...draft, previousAttempt: first.snapshot }, false);
-      if (second.confirmed) return second.method;
-    }
-
-    throw new Error(`${site.name} did not confirm that the message was submitted.`);
-  }
-
-  async function submitPrompt({ prompt, attachments: serializedAttachments = [], expectedUrl }) {
     const url = expectedUrl || window.location.href;
     requireDestination(url);
+    delivery.canSubmit = () => Date.now() < expiresAt;
+    if (!delivery.canSubmit()) throw new Error('The destination took too long to become ready.');
     const normalizedPrompt = typeof prompt === 'string' ? prompt : '';
     const attachments = Array.isArray(serializedAttachments) ? serializedAttachments : [];
-    if (RelaySites.isGoogleAiPage(window.location.href)) return submitGoogleAiMode(normalizedPrompt, attachments);
+    if (RelaySites.isGoogleAiPage(window.location.href)) return submitGoogleAiMode(normalizedPrompt, attachments, delivery);
     const site = currentSite();
     if (!site) throw new Error('This page is not a supported AI chatbot.');
     if (!normalizedPrompt.trim() && !attachments.length) {
@@ -682,36 +595,40 @@
     }
 
     if (site.id === 'doubao') {
+      // A lost bridge response leaves the outcome unknown.
+      delivery.submitted = true;
       const result = await requestPageMainWorld(
-        site.id, 'page-submit', { url, prompt: normalizedPrompt, attachments }, 90000,
+        site.id, 'page-submit', {
+          url, prompt: normalizedPrompt, attachments, expiresAt: Math.min(expiresAt, Date.now() + 90000),
+        }, 90000,
       );
       return { ok: true, siteId: site.id, method: result.method, attachmentCount: attachments.length };
     }
 
-    const draft = { url, text: normalizedPrompt.trim() };
-    let editor = await waitForPromptEditor(site, url);
-    const attachmentCount = attachments.length;
+    const editor = await waitForPromptEditor(site, url);
+    const files = attachments.map(RelayAttachments.decode);
+    RelayDrafts.requireEmptyText(editor, readEditorText);
+    RelayDrafts.requireEmptyAttachments(composerRoot(site, editor));
     // Upload widgets can replace the composer before the prompt is filled.
-    if (attachmentCount) {
-      RelayDrafts.requireAvailable(editor, '', readEditorText);
-      await attachFiles(site, attachments, editor, url);
-      editor = await waitForPromptEditor(site, url);
+    if (files.length) {
+      delivery.preserveDestination = true;
+      if (site.id === 'gemini') {
+        await requestPageMainWorld(site.id, 'page-attach', { url, attachments, expiresAt }, 30000);
+      } else {
+        await attachFiles(site, files, editor, url);
+      }
     }
     requireDestination(url);
-    const cleanup = await fillPrompt(editor, normalizedPrompt, url);
-    return RelayDrafts.withCleanup(cleanup, async () => {
-      await delay(150);
-      const method = await sendPrompt(site, draft, attachmentCount > 0);
-      console.log(`${LOG_PREFIX} Submitted a message for ${site.name} using ${method}.`);
-      return { ok: true, siteId: site.id, method, attachmentCount };
-    });
+    const method = await fillAndSend(site, editor, normalizedPrompt, files, url, delivery, files.length ? ATTACHMENT_TIMEOUT_MS : 6000);
+    console.log(`${LOG_PREFIX} Observed a submitted message for ${site.name} using ${method}.`);
+    return { ok: true, siteId: site.id, method, attachmentCount: files.length };
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.action === 'ping') {
       const site = currentSite();
       const siteId = site?.id || (RelaySites.isGoogleAiPage(window.location.href) ? 'google' : null);
-      sendResponse({ ok: Boolean(siteId), siteId });
+      sendResponse({ ok: Boolean(siteId), siteId, documentToken });
       return false;
     }
 
@@ -721,12 +638,14 @@
     }
 
     if (message?.action === 'submit-prompt') {
-      submitPrompt(message)
+      const delivery = { submitted: false, preserveDestination: false };
+      submitPrompt(message, delivery)
         .then(sendResponse)
         .catch((error) => sendResponse({
           ok: false,
           error: error instanceof Error ? error.message : String(error),
-          preserveDestination: error?.preserveDestination === true,
+          submitted: error?.submitted ?? delivery.submitted,
+          preserveDestination: error?.preserveDestination === true || delivery.preserveDestination,
         }));
       return true;
     }

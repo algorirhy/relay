@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Submit once per destination, verify the composer attachments, and recover each destination's result independently. Multi-service sends open fresh tabs.
 - Check the first loaded page before sending and preserve existing site drafts. Clear unchanged text left behind by the current Relay attempt.
 - Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
 - Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.
@@ -9,7 +10,7 @@
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
 - Restore failed-task attachments from background memory so a recovered single-service draft can be edited and resent without selecting the files again. Release retained files with the recovery record.
 - Preserve paragraph and hard line breaks when verifying Grok and other ProseMirror drafts, so multiline prompts are not rejected because of rendered paragraph spacing.
-- Tie uploads, prompt entry, and submission to the destination page selected for the job. Leave tabs with active navigation alone when choosing a tab to reuse.
+- Tie uploads, prompt entry, and submission to the verified destination document.
 - Handle Doubao uploads and submission in one request. Wait for attachment previews and stable controls, then click Send once. Keep the draft available if delivery cannot be confirmed.
 - Distinguish a lost acknowledgement from a rejected request. Clear the composer after all destinations succeed so a second Enter cannot repeat the delivery.
 - Document the launcher, recovery, and provider state transitions in the [development guide](docs/DEVELOPMENT.md).

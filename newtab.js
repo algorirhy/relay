@@ -11,6 +11,7 @@
   const grid = document.querySelector('.service-grid');
   const modeSwitch = document.getElementById('multiple-mode');
   const copyButton = document.getElementById('copy-prompt');
+  const deliveryActions = document.getElementById('delivery-actions');
   const composer = document.getElementById('composer');
   const attachButton = document.getElementById('attachment-button');
   const fileInput = document.getElementById('attachment-input');
@@ -26,6 +27,7 @@
   let composing = false;
   let multiple = false;
   let currentJobId = null;
+  let needsExplicitRetry = false;
   const selectedServiceIds = new Set(services.map((site) => site.id));
 
   function destinations() {
@@ -34,7 +36,10 @@
 
   function editDraft() {
     if (phase !== 'editing') return;
-    discardRecovery();
+    needsExplicitRetry = false;
+    deliveryActions.hidden = true;
+    deliveryActions.replaceChildren();
+    hideCopyButton();
     status.textContent = '';
     updateControls();
   }
@@ -142,7 +147,7 @@
       else if (hasText) hint.textContent = 'Opens a fresh chat in this tab and sends your message.';
       else hint.textContent = 'Type to start a chat, or open the site.';
     }
-    submitButton.disabled = locked || !canSubmit;
+    submitButton.disabled = locked || !canSubmit || needsExplicitRetry;
     input.disabled = locked;
     modeSwitch.disabled = locked;
     modeSwitch.checked = multiple;
@@ -195,6 +200,43 @@
     updateControls();
   }
 
+  function deliveryAction(label, action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'copy-prompt';
+    button.textContent = label;
+    button.addEventListener('click', action);
+    deliveryActions.append(button);
+    deliveryActions.hidden = false;
+    return button;
+  }
+
+  function requireExplicitRetry() {
+    needsExplicitRetry = true;
+    const button = deliveryAction('Retry anyway', () => {
+      if (phase !== 'editing' || !draftState().canSubmit) return;
+      needsExplicitRetry = false;
+      void submit();
+    });
+    button.disabled = !draftState().canSubmit;
+  }
+
+  function holdUnconfirmedRetry() {
+    if (multiple) selectedServiceIds.clear();
+    else requireExplicitRetry();
+    updateControls();
+  }
+
+  function sendRequest(message) {
+    let timer;
+    return Promise.race([
+      chrome.runtime.sendMessage(message),
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Relay did not receive a response.')), 10000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   function showJob(job, restoreDraft = false, restoredAttachments = []) {
     currentJobId = job.id;
     if (restoreDraft) {
@@ -211,20 +253,29 @@
       } else selected = services.find((service) => service.id === job.siteIds[0]) || selected;
     }
     phase = job.state === 'pending' ? 'waiting' : 'editing';
+    needsExplicitRetry = false;
+    deliveryActions.replaceChildren();
+    deliveryActions.hidden = true;
     if (phase === 'waiting') {
       status.textContent = 'Opening fresh chats and sending…';
       status.dataset.state = 'pending';
-    } else if (job.state === 'interrupted') {
-      fail(job.error);
+    } else if (!job.result) {
+      fail(job.error || 'Check the destination before retrying.');
+      holdUnconfirmedRetry();
     } else {
       const result = job.result;
+      const targets = result.results.map((item) => ({
+        ...item, status: item.status || (item.ok ? 'confirmed' : 'unconfirmed'),
+      }));
       const parts = [];
-      const searchOpened = result.results.some((item) => item.ok && item.method === 'search');
-      const sent = result.results.filter((item) => item.ok && item.method !== 'search').map((item) => item.name);
-      const failed = result.results.filter((item) => !item.ok);
+      const searchOpened = targets.some((item) => item.status === 'confirmed' && item.method === 'search');
+      const sent = targets.filter((item) => item.status === 'confirmed' && item.method !== 'search').map((item) => item.name);
+      const stopped = targets.filter((item) => item.status === 'stopped');
+      const uncertain = targets.filter((item) => item.status === 'unconfirmed');
       if (searchOpened) parts.push('Opened Google search.');
       if (sent.length) parts.push(`Sent to ${sent.join(', ')}.`);
-      if (failed.length) parts.push(`Could not confirm delivery: ${failed.map((item) => `${item.name} (${item.error})`).join('; ')}. Check for a reply before retrying.`);
+      if (stopped.length) parts.push(`Stopped before submitting: ${stopped.map((item) => `${item.name} (${item.error})`).join('; ')}.`);
+      if (uncertain.length) parts.push(`Check delivery for ${uncertain.map((item) => item.name).join(', ')} before retrying.`);
       status.textContent = parts.join('\n');
       status.dataset.state = result.ok ? 'success' : 'error';
       copyButton.hidden = result.ok || !input.value.trim();
@@ -233,6 +284,20 @@
         attachments = [];
         renderFiles();
         discardRecovery();
+      } else if (multiple) {
+        selectedServiceIds.clear();
+        for (const { siteId } of stopped) selectedServiceIds.add(siteId);
+        for (const { siteId, name, tabId } of [...stopped, ...uncertain]) {
+          if (!Number.isInteger(tabId)) continue;
+          deliveryAction(`Open ${name}`, () => {
+            void sendRequest({ action: 'open-delivery-tab', jobId: job.id, siteId })
+              .then((response) => {
+                if (!response?.ok) status.textContent = 'The destination tab is no longer available.';
+              }, () => { status.textContent = 'The destination tab could not be opened.'; });
+          });
+        }
+      } else if (uncertain.length) {
+        requireExplicitRetry();
       }
     }
     updateControls();
@@ -243,7 +308,7 @@
     const isCurrent = () => phase === 'waiting' && currentJobId === jobId;
     if (!isCurrent()) return;
     try {
-      const response = await chrome.runtime.sendMessage({ action: 'launcher-job' });
+      const response = await sendRequest({ action: 'launcher-job' });
       if (!isCurrent()) return;
       if (!response?.ok || response.job?.id !== jobId) throw new Error('Delivery status is unavailable.');
       showJob(response.job);
@@ -255,16 +320,18 @@
         window.setTimeout(() => { void pollJob(jobId, failedReads + 1); }, 800);
       } else {
         fail('Delivery status is unavailable. Check the service before retrying.');
+        holdUnconfirmedRetry();
       }
     }
   }
 
   async function submit() {
-    if (phase !== 'editing' || composing || !draftState().canSubmit) return;
+    if (phase !== 'editing' || composing || needsExplicitRetry || !draftState().canSubmit) return;
     const text = input.value;
     const hasFiles = attachments.length > 0;
     const directLaunch = !hasFiles && !multiple && (!text.trim() || selected.id === 'google');
     hideCopyButton();
+    deliveryActions.hidden = true;
     phase = directLaunch ? 'navigating' : 'submitting';
     status.textContent = '';
     status.dataset.state = 'pending';
@@ -277,13 +344,21 @@
       }
       if (hasFiles) status.textContent = 'Reading files…';
       const files = hasFiles ? await Promise.all(attachments.map(readAttachment)) : [];
-      const response = await chrome.runtime.sendMessage({
-        action: 'launch-prompt', prompt: text, multiple,
+      const requestId = `relay-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const response = await sendRequest({
+        action: 'launch-prompt', requestId, prompt: text, multiple,
         siteIds: destinations(),
         ...(files.length ? { attachments: files } : {}),
       }).catch(() => null);
       if (!response || (response.accepted && !response.jobId)) {
-        throw new Error('Could not confirm whether delivery started. Check the destination before retrying.');
+        const status = await sendRequest({ action: 'launcher-job' }).catch(() => null);
+        if (status?.job?.id === requestId) {
+          showJob(status.job);
+          return;
+        }
+        fail('Could not confirm whether delivery started. Check the destination before retrying.');
+        holdUnconfirmedRetry();
+        return;
       }
       if (!response.accepted) throw new Error(response.error || 'The delivery task was not accepted.');
       currentJobId = response.jobId;
@@ -413,7 +488,7 @@
   updateControls();
   const restored = (async () => {
     try {
-      const response = await chrome.runtime.sendMessage({ action: 'launcher-job', restoreDraft: true });
+      const response = await sendRequest({ action: 'launcher-job', restoreDraft: true });
       if (!response?.ok) throw new Error(response?.error || 'Reload the extension to enable automatic sending.');
       if (response.job) showJob(response.job, true, response.attachments);
     } catch (error) {

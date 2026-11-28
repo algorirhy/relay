@@ -206,7 +206,7 @@
       throw new Error(`${siteId} did not retain the selected files.`);
     }
 
-    return files.map((file) => file.name);
+    return files;
   }
 
   function findDoubaoComposer() {
@@ -267,120 +267,45 @@
     ));
   }
 
-  function doubaoUploadEvidence(root, names) {
-    if (!names.length) return true;
-    if (!root) return false;
-
-    const blobImages = [...root.querySelectorAll('img[src^="blob:"]')];
-    if (blobImages.length >= names.length && blobImages.every((image) => (
-      image.complete && image.naturalWidth > 0
-    ))) {
-      return true;
-    }
-
-    const previews = root.querySelectorAll('[data-file-name], [data-filename], [class*="image-container" i]');
-    const searchable = [];
-    for (const element of root.querySelectorAll(
-      '[title], [aria-label], [data-file-name], [data-filename], img[alt]',
-    )) {
-      searchable.push(
-        element.getAttribute('title') || '',
-        element.getAttribute('aria-label') || '',
-        element.getAttribute('data-file-name') || '',
-        element.getAttribute('data-filename') || '',
-        element.getAttribute('alt') || '',
-      );
-    }
-    for (const preview of previews) searchable.push(preview.textContent || '');
-    const haystack = searchable.join('\n').toLocaleLowerCase();
-    if (names.every((name) => haystack.includes(name.toLocaleLowerCase()))) return true;
-
-    return previews.length >= names.length;
-  }
-
-  async function prepareDoubaoComposer(url, prompt, names, onFilled) {
-    const hasFiles = names.length > 0;
-    const startedAt = Date.now();
-    const deadline = startedAt + (hasFiles ? 30000 : 20000);
-    const stableDuration = hasFiles ? 1500 : 600;
-    const text = prompt.trim();
-    let filledEditor = null;
-    let stable = null;
-
+  async function waitForDoubaoEditor(url, files = []) {
+    const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       requireDestination(url);
-      const composer = findDoubaoComposer();
-      if (composer?.editor) {
-        const { editor, sendButton } = composer;
-        const value = readDoubaoPrompt(editor).trim();
-        if (!filledEditor) RelayDrafts.requireAvailable(editor, '', readDoubaoPrompt);
-        if (value !== text) {
-          RelayDrafts.requireAvailable(editor, prompt, readDoubaoPrompt);
-          if (editor === filledEditor) throw new Error('The Doubao draft changed before sending.');
-          setDoubaoPrompt(editor, prompt);
-          onFilled(editor);
-          filledEditor = editor;
-          stable = null;
-          await delay(100);
-          continue;
-        }
-
+      const editor = findDoubaoComposer()?.editor;
+      if (editor) {
+        RelayDrafts.requireEmptyText(editor, readDoubaoPrompt);
         const root = doubaoComposerRoot(editor);
-        const ready = isEnabled(sendButton) && !doubaoUploadIsBusy(root) &&
-          (!hasFiles || (Date.now() - startedAt >= 2500 && doubaoUploadEvidence(root, names)));
-        if (ready) {
-          if (stable?.editor !== editor || stable.button !== sendButton) {
-            stable = { editor, button: sendButton, since: Date.now() };
-          } else if (Date.now() - stable.since >= stableDuration) {
-            return composer;
-          }
-        } else {
-          stable = null;
-        }
-      } else {
-        stable = null;
+        if (!files.length || (!doubaoUploadIsBusy(root) && RelayDrafts.attachmentsMatch(root, files))) return editor;
       }
       await delay(100);
     }
-
-    throw new Error(hasFiles
-      ? 'Doubao did not show all attachments in a ready composer.'
-      : 'Doubao message input or Send button did not become ready.');
+    throw new Error(files.length ? 'Doubao did not show the requested attachments.' : 'Doubao message input did not become ready.');
   }
 
-  function doubaoAttachmentCount(editor) {
-    const root = doubaoComposerRoot(editor);
-    if (!root) return 0;
-    return root.querySelectorAll(
-      'img[src^="blob:"], [data-file-name], [data-filename], [class*="image-container" i]',
-    ).length;
-  }
-
-  function createDoubaoSubmissionSnapshot(composer, names) {
-    return {
-      initialUrl: location.href,
-      initialValue: readDoubaoPrompt(composer.editor).trim(),
-      names,
-    };
-  }
-
-  async function waitForDoubaoSubmission(snapshot, timeoutMs) {
-    const deadline = Date.now() + timeoutMs;
+  async function waitForDoubaoSend(url, editor, draft, files) {
+    const deadline = Date.now() + (files.length ? 30000 : 20000);
+    let stableButton;
+    let stableSince;
     while (Date.now() < deadline) {
-      if (location.href !== snapshot.initialUrl) return currentSiteId() === 'doubao';
-
-      const liveComposer = findDoubaoComposer();
-      const liveEditor = liveComposer?.editor;
-      const liveValue = liveEditor ? readDoubaoPrompt(liveEditor).trim() : '';
-      const liveAttachmentCount = liveEditor ? doubaoAttachmentCount(liveEditor) : 0;
-
-      if (liveEditor && (snapshot.initialValue || snapshot.names.length) && !liveValue && !liveAttachmentCount &&
-          (!snapshot.names.length || !doubaoUploadEvidence(doubaoComposerRoot(liveEditor), snapshot.names))) return true;
-
-      // A missing composer can be a rerender. Wait for a live, cleared draft.
+      requireDestination(url);
+      const composer = findDoubaoComposer();
+      if (composer?.editor !== editor || (draft ? !draft.owns() : readDoubaoPrompt(editor).trim())) {
+        const error = new Error('The Doubao draft changed before sending.');
+        error.preserveDestination = true;
+        throw error;
+      }
+      const root = doubaoComposerRoot(editor);
+      if (isEnabled(composer.sendButton) && !doubaoUploadIsBusy(root) && RelayDrafts.attachmentsMatch(root, files)) {
+        if (stableButton !== composer.sendButton) {
+          stableButton = composer.sendButton;
+          stableSince = Date.now();
+        } else if (Date.now() - stableSince >= (files.length ? 1500 : 600)) {
+          return stableButton;
+        }
+      } else stableButton = null;
       await delay(100);
     }
-    return false;
+    throw new Error('Doubao did not show a ready message with the requested attachments.');
   }
 
   function setDoubaoPrompt(editor, prompt) {
@@ -442,29 +367,44 @@
     editor.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
   }
 
-  async function submitDoubao(url, prompt, attachments) {
-    const initialEditor = findDoubaoComposer()?.editor;
-    if (initialEditor) RelayDrafts.requireAvailable(initialEditor, '', readDoubaoPrompt);
-    const names = attachments.length ? await setFiles('doubao', attachments, url) : [];
-    let cleanup;
-    return RelayDrafts.withCleanup(() => cleanup?.(), async () => {
-      const composer = await prepareDoubaoComposer(url, prompt, names, (editor) => {
-        cleanup?.();
-        cleanup = RelayDrafts.trackInserted(editor, readDoubaoPrompt, (target) => setDoubaoPrompt(target, ''));
-      });
+  async function submitDoubao(url, prompt, attachments, delivery, expiresAt) {
+    let editor = await waitForDoubaoEditor(url);
+    RelayDrafts.requireEmptyAttachments(doubaoComposerRoot(editor));
+    let files = [];
+    if (attachments.length) {
+      delivery.preserveDestination = true;
+      files = await setFiles('doubao', attachments, url);
+      editor = await waitForDoubaoEditor(url, files);
+    }
+
+    let draft;
+    return RelayDrafts.withCleanup(() => draft, delivery, async () => {
+      if (prompt.trim()) {
+        try {
+          setDoubaoPrompt(editor, prompt);
+        } catch (error) {
+          if (readDoubaoPrompt(editor).trim()) error.preserveDestination = true;
+          throw error;
+        }
+        draft = RelayDrafts.trackInserted(editor, readDoubaoPrompt, (target) => setDoubaoPrompt(target, ''));
+      }
+      const send = await waitForDoubaoSend(url, editor, draft, files);
       requireDestination(url);
-      RelayDrafts.requireAvailable(composer.editor, prompt, readDoubaoPrompt);
-      if (!composer.editor.isConnected || !isEnabled(composer.sendButton) ||
-          readDoubaoPrompt(composer.editor).trim() !== prompt.trim() ||
-          !doubaoUploadEvidence(doubaoComposerRoot(composer.editor), names)) {
-        throw new Error('The Doubao draft changed before sending.');
+      if (Date.now() >= expiresAt) throw new Error('The destination took too long to become ready.');
+      if (!RelayDrafts.attachmentsMatch(doubaoComposerRoot(editor), files)) {
+        throw new Error('The Doubao attachments changed before sending.');
       }
-      const snapshot = createDoubaoSubmissionSnapshot(composer, names);
-      composer.sendButton.click();
-      if (!await waitForDoubaoSubmission(snapshot, 6000)) {
-        throw new Error('Doubao did not confirm that the message was submitted.');
+      const before = RelayDrafts.matchingMessageCount(prompt, files);
+      delivery.submitted = true;
+      send.click();
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        if (currentSiteId() === 'doubao' && RelayDrafts.matchingMessageCount(prompt, files) > before) {
+          return { method: 'button' };
+        }
+        await delay(100);
       }
-      return { method: 'button' };
+      throw new Error('Doubao did not show the submitted message. Check the destination before retrying.');
     });
   }
 
@@ -483,25 +423,28 @@
     if (event.source !== window || event.origin !== window.location.origin ||
         event.data?.source !== REQUEST_SOURCE) return;
 
-    const { action, siteId, requestId, url, prompt, attachments = [] } = event.data;
+    const { action, siteId, requestId, url, prompt, attachments = [], expiresAt } = event.data;
     if (!(siteId === 'gemini' && action === 'page-attach') &&
         !(siteId === 'doubao' && action === 'page-submit')) return;
     if (siteId !== currentSiteId()) return;
 
     const resultAction = `${action}-result`;
+    const delivery = { submitted: false, preserveDestination: false };
     try {
       requireDestination(url);
+      if (!(Date.now() < expiresAt)) throw new Error('The destination took too long to become ready.');
       let result;
       if (action === 'page-attach') {
         if (!attachments.length) throw new Error('No attachments were provided.');
         await setFiles(siteId, attachments, url);
       } else {
-        result = await submitDoubao(url, typeof prompt === 'string' ? prompt : '', attachments);
+        result = await submitDoubao(url, typeof prompt === 'string' ? prompt : '', attachments, delivery, expiresAt);
       }
       postResult(resultAction, requestId, true, '', result);
     } catch (error) {
       postResult(resultAction, requestId, false, error instanceof Error ? error.message : String(error), {
-        preserveDestination: error?.preserveDestination === true,
+        submitted: delivery.submitted,
+        preserveDestination: error?.preserveDestination === true || delivery.preserveDestination,
       });
     }
   });
