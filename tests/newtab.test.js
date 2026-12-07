@@ -54,8 +54,9 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
       assign(url) {
         if (navigationFails) throw new Error('Navigation blocked');
         records.navigated.push(url);
+        window.emit('beforeunload');
       },
-      replace(url) { records.navigated.push(url); },
+      replace(url) { records.navigated.push(url); window.emit('beforeunload'); },
     },
   });
   let job = initialJob;
@@ -122,7 +123,9 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
     assert.equal(runtimeMessageListener({ action: 'focus-relay', fromNewTab }, {}, resolve), true);
   });
   await settle();
-  return { elements, grid, document, window, records, choose, type, settle, toggle, finish, focusPrompt, shortcutKey, catalog: context.RelaySites };
+  const tick = async () => { timers.shift()?.(); await settle(); };
+  const forgetJob = () => { job = null; };
+  return { elements, grid, document, window, records, choose, type, settle, toggle, finish, tick, forgetJob, focusPrompt, shortcutKey, catalog: context.RelaySites };
 }
 
 test('when Chrome returns focus to the page, Relay focuses the input if no control has focus', async () => {
@@ -135,6 +138,49 @@ test('when Chrome returns focus to the page, Relay focuses the input if no contr
   h.window.emit('focus');
   assert.equal(h.document.activeElement, h.elements['attachment-button']);
   assert.deepEqual(h.records.navigated, []);
+});
+
+test('a second Enter while an address-bar navigation is loading does not open a service', async () => {
+  const h = await createHarness({ saved: 'chatgpt' });
+  h.elements.prompt.focus();
+  // Enter in the address bar: Chrome runs beforeunload, then returns focus here.
+  h.window.emit('beforeunload');
+  h.document.activeElement = h.document.body;
+  h.document.hasFocus = () => true;
+  h.window.emit('focus');
+  assert.equal(h.document.activeElement, h.document.body);
+  const second = h.elements.prompt.emit('keydown', { key: 'Enter' });
+  assert.equal(second.defaultPrevented, true, 'Enter must not insert a newline either');
+  assert.deepEqual(h.records.navigated, []);
+  assert.equal(h.records.messages.some(({ action }) => action === 'launch-prompt'), false);
+
+});
+
+test('after a cancelled navigation, editing or clicking makes Enter work again', async () => {
+  for (const resume of [
+    (h) => h.document.emit('pointerdown'),
+    (h) => h.type('hello'),
+  ]) {
+    const h = await createHarness();
+    h.window.emit('beforeunload');
+    resume(h);
+    h.elements.prompt.emit('keydown', { key: 'Enter' });
+    assert.equal(h.records.navigated.length, 1);
+  }
+});
+
+test('a cancelled search or homepage launch leaves the composer usable without a second navigation', async () => {
+  const h = await createHarness();
+  h.type('first query');
+  h.elements.prompt.emit('keydown', { key: 'Enter' });
+  h.elements.prompt.emit('keydown', { key: 'Enter' });
+  assert.equal(h.records.navigated.length, 1);
+  // Esc or Stop cancels the navigation; the page must not stay locked.
+  assert.equal(h.elements.prompt.disabled, false);
+  assert.equal(h.elements['submit-button'].disabled, false);
+  h.type('edited query');
+  h.elements.prompt.emit('keydown', { key: 'Enter' });
+  assert.equal(new URL(h.records.navigated[1]).searchParams.get('q'), 'edited query');
 });
 
 test('the launcher shows the assigned binding and focuses a fresh new tab with one replacement', async () => {
@@ -358,7 +404,7 @@ test('multiple mode submits only selected services and disables empty selections
 
 test('failed and interrupted tasks restore the draft and mode without resending', async () => {
   for (const state of ['complete','interrupted']) {
-    const job={id:'saved',state,prompt:'Recovered question',siteIds:['chatgpt','claude'],multiple:true,error:'Delivery was interrupted.',result:{ok:false,results:[{name:'ChatGPT',ok:true},{name:'Claude',ok:false,error:'Signed out'}]}};
+    const job={id:'saved',state,prompt:'Recovered question',siteIds:['chatgpt','claude'],multiple:true,result:{ok:false,results:[{siteId:'chatgpt',name:'ChatGPT',status:'confirmed'},{siteId:'claude',name:'Claude',status:'unconfirmed',error:'Signed out'}]}};
     const h=await createHarness({initialJob:job});
     assert.equal(h.elements.prompt.value,'Recovered question');
     assert.equal(h.elements['multiple-mode'].checked,true);
@@ -371,7 +417,7 @@ test('failed and interrupted tasks restore the draft and mode without resending'
 test('successful multi delivery shows confirmed results and clears the recovery record', async () => {
   const h=await createHarness(); h.toggle(true); h.type('compare');
   h.elements['launcher-form'].emit('submit'); await h.settle();
-  await h.finish({ok:true,results:[{name:'ChatGPT',ok:true},{name:'Claude',ok:true}]});
+  await h.finish({ok:true,results:[{name:'ChatGPT',status:'confirmed'},{name:'Claude',status:'confirmed'}]});
   assert.match(h.elements.status.textContent,/Sent to ChatGPT, Claude/);
   assert.equal(h.elements.prompt.disabled,false);
   assert.equal(h.elements.prompt.value, '');
@@ -388,7 +434,7 @@ test('Google can be toggled in multiple mode and is reported as search, not an A
   h.choose('google');
   assert.equal(h.grid.children[0].attributes['aria-pressed'],'true');
   h.elements['launcher-form'].emit('submit');await h.settle();
-  await h.finish({ok:true,results:[{name:'Google',ok:true,method:'search'},{name:'ChatGPT',ok:true,method:'button'}]});
+  await h.finish({ok:true,results:[{name:'Google',status:'confirmed',method:'search'},{name:'ChatGPT',status:'confirmed',method:'button'}]});
   assert.match(h.elements.status.textContent,/Opened Google search/);
   assert.match(h.elements.status.textContent,/Sent to ChatGPT/);
   assert.doesNotMatch(h.elements.status.textContent,/Sent to Google/);
@@ -418,7 +464,8 @@ test('recovered attachments must be reselected or removed before an attachment-o
   const { dataUrl, ...metadata } = sampleFile;
   const h = await createHarness({ initialJob: {
     id: 'failed', state: 'interrupted', siteIds: ['claude'], prompt: '', multiple: false,
-    files: [metadata], error: 'Interrupted.',
+    files: [metadata],
+    result: { ok: false, results: [{ siteId: 'claude', name: 'Claude', status: 'stopped', error: 'Delivery was interrupted before submitting.' }] },
   } });
   assert.equal(h.elements['submit-button'].disabled, true);
   assert.match(h.elements['attachment-list'].children[0].children[0].textContent, /example\.txt \(add again\)/);
@@ -509,9 +556,44 @@ test('a failed status read keeps an accepted submission locked until the next po
   assert.equal(h.elements.prompt.disabled, true);
   h.elements['launcher-form'].emit('submit');
   assert.equal(h.records.messages.filter(({ action }) => action === 'launch-prompt').length, 1);
-  await h.finish({ ok: true, results: [{ ok: true, name: 'ChatGPT' }] });
+  await h.finish({ ok: true, results: [{ status: 'confirmed', name: 'ChatGPT' }] });
   assert.match(h.elements.status.textContent, /Sent to ChatGPT/);
   assert.equal(h.elements.prompt.disabled, false);
+});
+
+test('repeated status read failures never unlock a delivery the worker may still be running', async () => {
+  const h = await createHarness({ pollFailures: 6 });
+  h.choose('chatgpt');
+  h.type('Possibly running');
+  h.elements['launcher-form'].emit('submit');
+  await h.settle();
+  for (let read = 0; read < 5; read += 1) await h.tick();
+  assert.match(h.elements.status.textContent, /Still checking delivery status/);
+  assert.equal(h.elements.prompt.disabled, true);
+  assert.equal(h.elements['submit-button'].disabled, true);
+  h.elements['launcher-form'].emit('submit');
+  assert.equal(h.records.messages.filter(({ action }) => action === 'launch-prompt').length, 1);
+  // The worker answers again and reports the real outcome.
+  await h.finish({ ok: true, results: [{ status: 'confirmed', name: 'ChatGPT' }] });
+  assert.match(h.elements.status.textContent, /Sent to ChatGPT/);
+  assert.equal(h.elements.prompt.disabled, false);
+});
+
+test('a worker answer without the job unlocks the draft and requires an explicit retry', async () => {
+  for (const options of [{}, { loseAcknowledgement: true }]) {
+    const h = await createHarness(options);
+    h.choose('claude');
+    h.type('Keep this prompt');
+    h.elements['launcher-form'].emit('submit');
+    h.forgetJob();
+    await h.settle();
+    await h.tick();
+    assert.match(h.elements.status.textContent, /could not confirm this delivery/);
+    assert.equal(h.elements.prompt.value, 'Keep this prompt');
+    assert.equal(h.elements.prompt.disabled, false);
+    assert.equal(h.elements['submit-button'].disabled, true);
+    assert.equal(h.elements['delivery-actions'].children[0].textContent, 'Retry anyway');
+  }
 });
 
 test('a missing acknowledgement reconnects to the same job without submitting twice', async () => {

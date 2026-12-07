@@ -300,9 +300,11 @@ test('launcher validates sender and destination mode before touching tabs', asyn
 });
 
 test('a restarted worker reports interruption and recovers text without resending', async () => {
-  const h = createHarness([launcherTab], {initialSession:{'launcher:1':{id:'old',state:'pending',createdAt:Date.now(),prompt:'recover',siteIds:['chatgpt'],multiple:false}}});
+  const h = createHarness([launcherTab], {initialSession:{'launcher:1':{id:'old',state:'pending',createdAt:Date.now(),prompt:'recover',siteIds:['chatgpt'],multiple:false,
+    result:{ok:false,results:[{siteId:'chatgpt',name:'ChatGPT',status:'dispatched'}]}}}});
   const response = await h.request({action:'launcher-job'});
   assert.equal(response.job.state, 'interrupted');
+  assert.equal(response.job.result.results[0].status, 'unconfirmed');
   assert.equal(response.job.prompt, 'recover');
   assert.deepEqual(h.records.submitted, []);
 });

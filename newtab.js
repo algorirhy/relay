@@ -28,6 +28,9 @@
   let multiple = false;
   let currentJobId = null;
   let needsExplicitRetry = false;
+  // Set when Chrome starts leaving this page (e.g. an address-bar URL) but has
+  // not committed the next document yet. See the beforeunload listener.
+  let leaving = false;
   const selectedServiceIds = new Set(services.map((site) => site.id));
 
   function destinations() {
@@ -116,7 +119,6 @@
       ? `Send to ${selectedServiceIds.size} service${selectedServiceIds.size === 1 ? '' : 's'}`
       : !hasContent ? 'Open' : googleSelected && !hasFiles ? 'Search' : 'Send';
     if (phase === 'submitting' || phase === 'waiting') submitLabel.textContent = 'Sending…';
-    else if (phase === 'navigating') submitLabel.textContent = 'Opening…';
     else submitLabel.textContent = action;
     submitButton.setAttribute('aria-label', multiple ? action : `${action} ${googleSelected && hasFiles ? 'Google AI Mode' : selected.name}`);
     if (missingFiles) {
@@ -259,14 +261,9 @@
     if (phase === 'waiting') {
       status.textContent = 'Opening fresh chats and sending…';
       status.dataset.state = 'pending';
-    } else if (!job.result) {
-      fail(job.error || 'Check the destination before retrying.');
-      holdUnconfirmedRetry();
     } else {
       const result = job.result;
-      const targets = result.results.map((item) => ({
-        ...item, status: item.status || (item.ok ? 'confirmed' : 'unconfirmed'),
-      }));
+      const targets = result.results;
       const parts = [];
       const searchOpened = targets.some((item) => item.status === 'confirmed' && item.method === 'search');
       const sent = targets.filter((item) => item.status === 'confirmed' && item.method !== 'search').map((item) => item.name);
@@ -304,24 +301,24 @@
     if (phase === 'waiting') window.setTimeout(() => { void pollJob(job.id); }, 800);
   }
 
+  // Only the worker's record says whether a delivery is still running, so a
+  // failed read keeps the composer locked and reads again (never resends).
+  // The job is over only when the worker answers without it: the worker keeps
+  // the running job's record for this tab until the job finishes.
   async function pollJob(jobId, failedReads = 0) {
     const isCurrent = () => phase === 'waiting' && currentJobId === jobId;
     if (!isCurrent()) return;
-    try {
-      const response = await sendRequest({ action: 'launcher-job' });
-      if (!isCurrent()) return;
-      if (!response?.ok || response.job?.id !== jobId) throw new Error('Delivery status is unavailable.');
+    const response = await sendRequest({ action: 'launcher-job' }).catch(() => null);
+    if (!isCurrent()) return;
+    if (response?.ok && response.job?.id === jobId) {
       showJob(response.job);
-    } catch {
-      if (!isCurrent()) return;
-      // Retry status reads, never the accepted delivery itself.
-      if (failedReads < 2) {
-        status.textContent = 'Checking delivery status…';
-        window.setTimeout(() => { void pollJob(jobId, failedReads + 1); }, 800);
-      } else {
-        fail('Delivery status is unavailable. Check the service before retrying.');
-        holdUnconfirmedRetry();
-      }
+    } else if (response?.ok) {
+      fail('Relay could not confirm this delivery. Check the destination before retrying.');
+      holdUnconfirmedRetry();
+    } else {
+      status.textContent = failedReads < 2 ? 'Checking delivery status…'
+        : 'Still checking delivery status. Relay is waiting for its background worker.';
+      window.setTimeout(() => { void pollJob(jobId, failedReads + 1); }, Math.min(800 * 2 ** failedReads, 5000));
     }
   }
 
@@ -329,19 +326,24 @@
     if (phase !== 'editing' || composing || needsExplicitRetry || !draftState().canSubmit) return;
     const text = input.value;
     const hasFiles = attachments.length > 0;
-    const directLaunch = !hasFiles && !multiple && (!text.trim() || selected.id === 'google');
+    if (!hasFiles && !multiple && (!text.trim() || selected.id === 'google')) {
+      // Stay editable: the user can cancel this navigation (Esc or Stop) and
+      // remain here. beforeunload blocks a repeated Enter while it loads.
+      try {
+        window.location.assign(RelaySites.getLaunchUrl(selected.id, text));
+        discardRecovery();
+      } catch (error) {
+        fail(error.message || String(error));
+      }
+      return;
+    }
     hideCopyButton();
     deliveryActions.hidden = true;
-    phase = directLaunch ? 'navigating' : 'submitting';
+    phase = 'submitting';
     status.textContent = '';
     status.dataset.state = 'pending';
     updateControls();
     try {
-      if (directLaunch) {
-        window.location.assign(RelaySites.getLaunchUrl(selected.id, text));
-        discardRecovery();
-        return;
-      }
       if (hasFiles) status.textContent = 'Reading files…';
       const files = hasFiles ? await Promise.all(attachments.map(readAttachment)) : [];
       const requestId = `relay-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -350,18 +352,10 @@
         siteIds: destinations(),
         ...(files.length ? { attachments: files } : {}),
       }).catch(() => null);
-      if (!response || (response.accepted && !response.jobId)) {
-        const status = await sendRequest({ action: 'launcher-job' }).catch(() => null);
-        if (status?.job?.id === requestId) {
-          showJob(status.job);
-          return;
-        }
-        fail('Could not confirm whether delivery started. Check the destination before retrying.');
-        holdUnconfirmedRetry();
-        return;
-      }
-      if (!response.accepted) throw new Error(response.error || 'The delivery task was not accepted.');
-      currentJobId = response.jobId;
+      // A lost acknowledgement leaves the outcome unknown; the worker records
+      // an accepted request under its request ID, so wait on that record.
+      if (response && !response.accepted) throw new Error(response.error || 'The delivery task was not accepted.');
+      currentJobId = response ? response.jobId : requestId;
       phase = 'waiting';
       status.textContent = 'Opening fresh chats and sending…';
       void pollJob(currentJobId);
@@ -403,6 +397,7 @@
     void submit();
   });
   input.addEventListener('input', () => {
+    leaving = false;
     copyButton.textContent = 'Copy prompt';
     editDraft();
   });
@@ -437,8 +432,15 @@
   input.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.shiftKey || composing || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    form.requestSubmit();
+    if (!leaving) form.requestSubmit();
   });
+  // Chrome runs beforeunload when any navigation away starts, including one
+  // typed in the address bar, then returns focus here until the next page
+  // commits. A second Enter must not replace that navigation. Editing or
+  // pointer use after a cancelled navigation makes Enter submit again.
+  // Extension pages never enter the back/forward cache, so no reset on pageshow.
+  window.addEventListener('beforeunload', () => { leaving = true; });
+  document.addEventListener('pointerdown', () => { leaving = false; }, true);
   document.addEventListener('keydown', (event) => {
     if (phase !== 'editing' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.isComposing || composing || event.keyCode === 229) return;
     // On macOS Option changes event.key (e.g. Option+1 becomes ¡). Physical
@@ -475,7 +477,7 @@
   });
 
   function focusPromptOnPageEntry() {
-    if (phase === 'editing' && document.hasFocus() && document.activeElement === document.body) {
+    if (phase === 'editing' && !leaving && document.hasFocus() && document.activeElement === document.body) {
       input.focus({ preventScroll: true });
     }
   }

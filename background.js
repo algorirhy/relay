@@ -18,19 +18,12 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function notifyDeliveryError(error) {
+async function notify(title, message) {
   if (!chrome.notifications?.create) return;
-
   try {
-    await chrome.notifications.create({
-      type: 'basic',
-      iconUrl: 'icons/relay-128.png',
-      title: 'Delivery could not be confirmed',
-      message: errorMessage(error),
-      priority: 1,
-    });
-  } catch (notificationError) {
-    console.error(`${LOG_PREFIX} Failed to show a notification:`, notificationError);
+    await chrome.notifications.create({ type: 'basic', iconUrl: 'icons/relay-128.png', title, message, priority: 1 });
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Failed to show a notification:`, error);
   }
 }
 
@@ -143,7 +136,6 @@ function runSerially(queue, key, task) {
 async function notifyResults(results, checkDestination) {
   const failures = results.filter((result) => result.status !== 'confirmed');
   if (!failures.length) return;
-  if (!chrome.notifications?.create) return;
 
   const title = results.length > 1 ? 'Some Relay requests need attention' : 'Relay delivery needs attention';
   const stopped = failures.filter((result) => result.status === 'stopped');
@@ -153,18 +145,7 @@ async function notifyResults(results, checkDestination) {
     unconfirmed.length && `Check delivery: ${unconfirmed.map(({ name }) => name).join(', ')}.`,
     checkDestination && 'Your request is still in Relay. Use Back to recover it.',
   ].filter(Boolean).join(' ');
-
-  try {
-    await chrome.notifications.create({
-      type: 'basic',
-      iconUrl: 'icons/relay-128.png',
-      title,
-      message,
-      priority: 1,
-    });
-  } catch (error) {
-    console.error(`${LOG_PREFIX} Failed to show a notification:`, error);
-  }
+  await notify(title, message);
 }
 
 function sendToDocument(tabId, message, timeoutMs) {
@@ -264,15 +245,14 @@ async function readLauncherJob(tabId) {
     return null;
   }
   if (job.state === 'pending') {
-    const results = job.result?.results.map((target) => {
+    const results = job.result.results.map((target) => {
       if (target.status === 'dispatched') return { ...target, status: 'unconfirmed', error: 'Delivery was interrupted.' };
       if (target.status === 'queued') return { ...target, status: 'stopped', error: 'Delivery was interrupted before submitting.' };
       return target;
     });
     return {
       ...job, state: 'interrupted',
-      result: results && { ok: results.every(({ status }) => status === 'confirmed'), results },
-      error: 'Delivery was interrupted. Check the service before retrying.',
+      result: { ok: results.every(({ status }) => status === 'confirmed'), results },
     };
   }
   return job;
@@ -334,7 +314,7 @@ async function runLauncherJob(job, attachments) {
   } catch (error) {
     console.error(`${LOG_PREFIX} Launcher delivery:`, error);
     if (activeLauncherJobs.get(job.tabId) === job.id) activeLauncherJobs.delete(job.tabId);
-    void notifyDeliveryError(error);
+    void notify('Delivery could not be confirmed', errorMessage(error));
   }
 }
 

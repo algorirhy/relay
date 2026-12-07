@@ -13,6 +13,9 @@
 - Preserve paragraph and hard line breaks when verifying Grok and other ProseMirror drafts, so multiline prompts are not rejected because of rendered paragraph spacing.
 - Handle Doubao uploads and submission in one request.
 - Recover a missing launcher acknowledgement using the existing job. Clear the draft when all destinations succeed.
+- Ignore Enter in the launcher while a navigation away is loading. A second Enter after typing a URL in the address bar no longer opens the selected service.
+- Keep a pending delivery locked while Relay cannot read its status, instead of offering a retry that the worker would reject.
+- Keep the launcher editable after a search or homepage launch, so cancelling that navigation no longer leaves the composer locked.
 - Document the launcher, recovery, and provider state transitions in the [development guide](docs/DEVELOPMENT.md).
 
 ### Shortcuts
