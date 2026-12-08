@@ -33,7 +33,7 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
     closest() { return ['textarea', 'input', 'select'].includes(this.tagName) || this.attributes.contenteditable !== undefined ? this : null; }
     requestSubmit() { this.submitCount = (this.submitCount || 0) + 1; this.emit('submit'); }
   }
-  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'delivery-actions', 'multiple-mode', 'select-all', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit', 'service-shortcuts'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
+  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'delivery-actions', 'multiple-mode', 'select-all', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit', 'service-shortcuts', 'open-options'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
   const grid = new Element();
   const focusShortcut = new Element();
   focusShortcut.hidden = true;
@@ -94,6 +94,7 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
       } },
       runtime: {
         getURL: (path) => `chrome-extension://test/${path}`,
+        async openOptionsPage() { records.optionsOpened = (records.optionsOpened || 0) + 1; },
         onMessage: { addListener(listener) { runtimeMessageListener = listener; } },
         async sendMessage(message) {
           records.messages.push(JSON.parse(JSON.stringify(message)));
@@ -791,4 +792,12 @@ test('a malformed token or a recovered draft is never replaced by Ask with Relay
   const restored = await createHarness({ search: `?prefill=${token}`, session, initialJob: job });
   assert.equal(restored.elements.prompt.value, 'Recovered question');
   assert.deepEqual(session, {});
+});
+
+test('the corner gear opens the options page', async () => {
+  const h = await createHarness();
+  h.elements['open-options'].emit('click');
+  await h.settle();
+  assert.equal(h.records.optionsOpened, 1);
+  assert.deepEqual(h.records.navigated, []);
 });
