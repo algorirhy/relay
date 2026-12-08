@@ -18,6 +18,11 @@
 - Keep the launcher editable after a search or homepage launch, so cancelling that navigation no longer leaves the composer locked.
 - Document the launcher, recovery, and provider state transitions in the [development guide](docs/DEVELOPMENT.md).
 
+### Launcher
+
+- Remember Multiple services and the selected services for the next new tab.
+- Add **Select all** / **Clear all** in multiple mode.
+
 ### Shortcuts
 
 - Use `⌘K` or `Ctrl+K` to open conversation search in Google AI Mode. Relay supports Gemini and AI Mode, and the other chat services handle their own shortcuts.

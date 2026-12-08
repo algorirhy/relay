@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createHarness({ saved = null, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0 } = {}) {
+async function createHarness({ saved = null, storage = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0 } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName;
@@ -32,7 +32,7 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
     closest() { return ['textarea', 'input', 'select'].includes(this.tagName) || this.attributes.contenteditable !== undefined ? this : null; }
     requestSubmit() { this.submitCount = (this.submitCount || 0) + 1; this.emit('submit'); }
   }
-  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'delivery-actions', 'multiple-mode', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
+  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'delivery-actions', 'multiple-mode', 'select-all', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
   const grid = new Element();
   const focusShortcut = new Element();
   focusShortcut.hidden = true;
@@ -109,7 +109,7 @@ async function createHarness({ saved = null, storageFails = false, clipboardFail
       },
     },
     localStorage: {
-      getItem() { if (storageFails) throw new Error('Blocked'); return saved; },
+      getItem(key) { if (storageFails) throw new Error('Blocked'); return key === 'launcher:selected' ? saved : storage[key] ?? null; },
       setItem(key, value) { if (storageFails) throw new Error('Blocked'); records.stored.push([key, value]); },
     },
   });
@@ -192,6 +192,9 @@ test('the launcher shows the assigned binding and focuses a fresh new tab with o
   await h.focusPrompt();
   await h.focusPrompt();
   assert.deepEqual(h.records.navigated, ['chrome-extension://test/newtab.html?focus=prompt']);
+  const multiple = await createHarness({ storage: { 'launcher:multiple': 'true', 'launcher:services': '["claude"]' } });
+  await multiple.focusPrompt();
+  assert.deepEqual(multiple.records.navigated, ['chrome-extension://test/newtab.html?focus=prompt']);
 });
 
 test('the focus shortcut preserves an existing draft when the address bar has focus', async () => {
@@ -386,6 +389,58 @@ test('multiple mode defaults off, selects seven services on enabling, and restor
   h.toggle(false);
   assert.equal(h.grid.children[2].attributes['aria-pressed'],'true');
   assert.equal(h.elements.prompt.value,'preserve');
+});
+
+test('multiple mode and its services are remembered for the next new tab', async () => {
+  const h=await createHarness();
+  assert.equal(h.elements['select-all'].hidden,true);
+  h.toggle(true);
+  h.choose('google'); h.choose('doubao');
+  const storage=Object.fromEntries(h.records.stored);
+  assert.equal(storage['launcher:multiple'],'true');
+  const next=await createHarness({storage});
+  assert.equal(next.elements['multiple-mode'].checked,true);
+  assert.deepEqual(next.grid.children.filter(button=>button.attributes['aria-pressed']==='true').map(button=>button.dataset.service),['chatgpt','claude','gemini','grok','deepseek']);
+  next.toggle(false);
+  const single=await createHarness({storage:Object.fromEntries(next.records.stored)});
+  assert.equal(single.elements['multiple-mode'].checked,false);
+  single.toggle(true);
+  assert.equal(single.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,5);
+});
+
+test('invalid saved services keep the default and unknown IDs are ignored', async () => {
+  for (const [saved, count] of [['not json', 7], ['{"length":1}', 7], ['["claude","removed","__proto__"]', 1], ['[]', 0]]) {
+    const h=await createHarness({storage:{'launcher:multiple':'true','launcher:services':saved}});
+    assert.equal(h.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,count,saved);
+  }
+});
+
+test('select all toggles every service and is saved', async () => {
+  const h=await createHarness(); h.toggle(true); h.type('compare');
+  const selectAll=h.elements['select-all'];
+  assert.equal(selectAll.hidden,false);
+  assert.equal(selectAll.textContent,'Clear all');
+  selectAll.emit('click');
+  assert.equal(h.grid.children.some(button=>button.attributes['aria-pressed']==='true'),false);
+  assert.equal(h.elements['submit-button'].disabled,true);
+  assert.equal(selectAll.textContent,'Select all');
+  assert.deepEqual(h.records.stored.at(-1),['launcher:services','[]']);
+  h.choose('claude');
+  selectAll.emit('click');
+  assert.equal(h.grid.children.every(button=>button.attributes['aria-pressed']==='true'),true);
+  assert.equal(h.document.activeElement,h.elements.prompt);
+  assert.equal(JSON.parse(h.records.stored.at(-1)[1]).length,7);
+  h.elements['launcher-form'].emit('submit'); await h.settle();
+  assert.equal(selectAll.disabled,true);
+  selectAll.emit('click');
+  assert.equal(h.grid.children.every(button=>button.attributes['aria-pressed']==='true'),true);
+});
+
+test('a job-restored selection is not saved as a preference', async () => {
+  const job={id:'saved',state:'complete',prompt:'Recovered',siteIds:['claude'],multiple:true,result:{ok:false,results:[{siteId:'claude',name:'Claude',status:'stopped',error:'Signed out'}]}};
+  const h=await createHarness({initialJob:job});
+  assert.equal(h.elements['multiple-mode'].checked,true);
+  assert.deepEqual(h.records.stored,[]);
 });
 
 test('multiple mode submits only selected services and disables empty selections', async () => {

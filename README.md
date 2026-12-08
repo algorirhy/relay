@@ -30,7 +30,7 @@ Open a new tab or click Relay in the toolbar. Choose Google for a web search or 
 
 ## Send the same prompt to multiple AI chatbots
 
-Turn on **Multiple services**, choose your destinations (all seven start selected), and press **Enter**. Each service opens in a new background tab while the launcher stays open.
+Turn on **Multiple services**, choose your destinations (all seven start selected), and press **Enter**. **Select all** or **Clear all** changes every destination at once. Relay remembers the mode and the services you chose for the next new tab. Each service opens in a new background tab while the launcher stays open.
 
 ### Attachments
 
