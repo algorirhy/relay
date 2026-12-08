@@ -1,0 +1,23 @@
+.options { width: min(560px, calc(100% - 32px)); margin: 0 auto; padding: 48px 0 32px; }
+.options h2 { margin: 32px 0 6px; font-size: 17px; font-weight: 650; }
+.options-description { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.options-description kbd, .service-shortcut { color: var(--text); }
+.service-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.service-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px 8px 8px; border-top: 1px solid var(--border); }
+.service-row:first-child { border-top: 0; }
+.service-row[data-hidden="true"] .service-icon, .service-row[data-hidden="true"] .service-name { opacity: .45; }
+.service-row.dragging { opacity: .4; }
+.service-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.service-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.drag-handle { width: 20px; color: var(--muted); font-size: 16px; line-height: 1; text-align: center; cursor: grab; user-select: none; }
+.service-row .service-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.service-shortcut { min-width: 48px; color: var(--muted); font-size: 12px; text-align: right; }
+.move-button { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text); font-size: 14px; }
+.move-button:hover:not(:disabled), .secondary-action:hover:not(:disabled) { background: var(--hover); }
+.move-button:disabled { opacity: .25; }
+.show-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.show-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.show-toggle:has(input:disabled), .show-toggle input:disabled { cursor: default; }
+.options-footer { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.secondary-action { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; }
+.save-status { margin: 0; color: var(--muted); font-size: 12px; }

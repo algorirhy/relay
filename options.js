@@ -1,0 +1,149 @@
+(() => {
+  'use strict';
+
+  const list = document.getElementById('service-list');
+  const resetButton = document.getElementById('reset-layout');
+  const saveStatus = document.getElementById('save-status');
+  const { storageKey } = RelayLayout;
+  let layout = load();
+  let dragged = null;
+
+  function load() {
+    let raw = null;
+    try { raw = localStorage.getItem(storageKey); } catch { /* Use the default layout. */ }
+    return RelayLayout.parse(raw);
+  }
+
+  // Every change is saved at once; open launchers apply it through the storage event.
+  function save(next, focus) {
+    if (next === layout) return;
+    layout = next;
+    try {
+      localStorage.setItem(storageKey, RelayLayout.serialize(layout));
+      saveStatus.textContent = 'Saved.';
+    } catch {
+      saveStatus.textContent = 'Could not save this change.';
+    }
+    render(focus);
+  }
+
+  function control(label, className, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function row({ service, hidden }, index, shortcut, onlyVisible) {
+    const item = document.createElement('li');
+    item.className = 'service-row';
+    item.draggable = true;
+    item.dataset.service = service.id;
+    item.dataset.hidden = String(hidden);
+
+    const handle = document.createElement('span');
+    handle.className = 'drag-handle';
+    handle.textContent = '⠿';
+    handle.setAttribute('aria-hidden', 'true');
+    const icon = document.createElement('img');
+    icon.className = 'service-icon';
+    icon.src = service.icon;
+    icon.alt = '';
+    icon.width = 28;
+    icon.height = 28;
+    icon.draggable = false;
+    const name = document.createElement('span');
+    name.className = 'service-name';
+    name.textContent = service.name;
+    const shortcutLabel = document.createElement('span');
+    shortcutLabel.className = 'service-shortcut';
+    shortcutLabel.textContent = hidden ? 'Hidden' : `Alt+${shortcut}`;
+
+    const up = control('↑', 'move-button', () => save(RelayLayout.move(layout, service.id, index - 1), { id: service.id, part: 'up' }));
+    up.disabled = index === 0;
+    up.setAttribute('aria-label', `Move ${service.name} up`);
+    const down = control('↓', 'move-button', () => save(RelayLayout.move(layout, service.id, index + 1), { id: service.id, part: 'down' }));
+    down.disabled = index === layout.order.length - 1;
+    down.setAttribute('aria-label', `Move ${service.name} down`);
+
+    const toggle = document.createElement('label');
+    toggle.className = 'show-toggle';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = !hidden;
+    checkbox.dataset.part = 'show';
+    checkbox.setAttribute('aria-label', `Show ${service.name}`);
+    if (onlyVisible) {
+      checkbox.disabled = true;
+      toggle.title = 'At least one service stays visible.';
+    }
+    checkbox.addEventListener('change', () => save(RelayLayout.setHidden(layout, service.id, !checkbox.checked), { id: service.id, part: 'show' }));
+    toggle.append(checkbox, 'Show');
+    up.dataset.part = 'up';
+    down.dataset.part = 'down';
+
+    item.append(handle, icon, name, shortcutLabel, up, down, toggle);
+    item.addEventListener('dragstart', (event) => {
+      dragged = service.id;
+      item.classList.add('dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', service.id);
+    });
+    item.addEventListener('dragend', () => {
+      dragged = null;
+      for (const candidate of list.children) candidate.classList.remove('dragging', 'drop-before', 'drop-after');
+    });
+    item.addEventListener('dragover', (event) => {
+      if (!dragged || dragged === service.id) return;
+      event.preventDefault();
+      const after = isAfter(event, item);
+      item.classList.toggle('drop-before', !after);
+      item.classList.toggle('drop-after', after);
+    });
+    item.addEventListener('dragleave', () => item.classList.remove('drop-before', 'drop-after'));
+    item.addEventListener('drop', (event) => {
+      if (!dragged || dragged === service.id) return;
+      event.preventDefault();
+      const target = layout.order.filter((id) => id !== dragged).indexOf(service.id);
+      save(RelayLayout.move(layout, dragged, target + (isAfter(event, item) ? 1 : 0)));
+    });
+    return item;
+  }
+
+  function isAfter(event, item) {
+    const box = item.getBoundingClientRect();
+    return event.clientY > box.top + box.height / 2;
+  }
+
+  function render(focus) {
+    let shortcut = 0;
+    const entries = RelayLayout.entries(layout);
+    const visibleCount = entries.filter(({ hidden }) => !hidden).length;
+    list.replaceChildren(...entries.map((entry, index) => (
+      row(entry, index, entry.hidden ? 0 : ++shortcut, !entry.hidden && visibleCount === 1)
+    )));
+    if (!focus) return;
+    // Keep keyboard focus on the moved service, switching direction at either end.
+    const item = [...list.children].find((candidate) => candidate.dataset.service === focus.id);
+    const controls = [...item.querySelectorAll('button, input')];
+    const target = controls.find((element) => element.dataset.part === focus.part && !element.disabled)
+      || controls.find((element) => element.tagName === 'BUTTON' && !element.disabled);
+    target?.focus();
+  }
+
+  resetButton.addEventListener('click', () => {
+    try { localStorage.removeItem(storageKey); } catch { /* Nothing saved to remove. */ }
+    layout = RelayLayout.parse(null);
+    saveStatus.textContent = 'Restored the default order and showed every service.';
+    render();
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key !== null && event.key !== storageKey) return;
+    layout = load();
+    render();
+  });
+
+  render();
+})();

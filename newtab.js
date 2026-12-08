@@ -1,7 +1,9 @@
 (() => {
   'use strict';
 
-  const services = RelaySites.launcherServices;
+  const catalog = RelaySites.launcherServices;
+  // Visible services in display order; the options page can hide and reorder them.
+  let services = catalog;
   const input = document.getElementById('prompt');
   const form = document.getElementById('launcher-form');
   const submitButton = document.getElementById('submit-button');
@@ -18,6 +20,7 @@
   const fileInput = document.getElementById('attachment-input');
   const fileList = document.getElementById('attachment-list');
   const focusShortcut = document.getElementById('focus-shortcut');
+  const shortcutRange = document.getElementById('service-shortcuts');
   document.getElementById('attachment-limit').textContent = RelayAttachments.limitLabel;
   const buttons = [];
   // A worker restart can leave metadata for files that need to be selected again.
@@ -32,10 +35,12 @@
   // Set when Chrome starts leaving this page (e.g. an address-bar URL) but has
   // not committed the next document yet. See the beforeunload listener.
   let leaving = false;
-  const selectedServiceIds = new Set(services.map((site) => site.id));
+  // Multiple-mode choices for every catalog service, so a hidden service keeps
+  // its choice when it is shown again. Only visible services are destinations.
+  const selectedServiceIds = new Set(catalog.map((site) => site.id));
 
   function destinations() {
-    return multiple ? [...selectedServiceIds] : [selected.id];
+    return multiple ? services.filter(({ id }) => selectedServiceIds.has(id)).map(({ id }) => id) : [selected.id];
   }
 
   // Preferences hold only the user's own choices. Selections restored or
@@ -55,13 +60,14 @@
 
   function restorePreferences() {
     const savedId = readPreference('launcher:selected');
+    readLayout();
     selected = services.find((service) => service.id === savedId) || services[0];
     multiple = readPreference('launcher:multiple') === 'true';
     let savedIds = null;
     try { savedIds = JSON.parse(readPreference('launcher:services')); } catch { /* Keep the default. */ }
     if (!Array.isArray(savedIds)) return;
     selectedServiceIds.clear();
-    for (const { id } of services) if (savedIds.includes(id)) selectedServiceIds.add(id);
+    for (const { id } of catalog) if (savedIds.includes(id)) selectedServiceIds.add(id);
   }
 
   function allServicesSelected() {
@@ -139,15 +145,16 @@
     const hasContent = hasText || hasFiles;
     const googleSelected = destinations().includes('google');
     const needsGoogleQuestion = googleSelected && hasFiles && !hasText;
-    const canSubmit = !missingFiles && !needsGoogleQuestion && (!multiple || (hasContent && selectedServiceIds.size > 0));
+    const canSubmit = !missingFiles && !needsGoogleQuestion && (!multiple || (hasContent && destinations().length > 0));
     return { hasText, hasFiles, missingFiles, hasContent, googleSelected, needsGoogleQuestion, canSubmit };
   }
 
   function updateControls() {
     const { hasText, hasFiles, missingFiles, hasContent, googleSelected, needsGoogleQuestion, canSubmit } = draftState();
     const locked = phase !== 'editing';
+    const count = destinations().length;
     const action = multiple
-      ? `Send to ${selectedServiceIds.size} service${selectedServiceIds.size === 1 ? '' : 's'}`
+      ? `Send to ${count} service${count === 1 ? '' : 's'}`
       : !hasContent ? 'Open' : googleSelected && !hasFiles ? 'Search' : 'Send';
     if (phase === 'submitting' || phase === 'waiting') submitLabel.textContent = 'Sending…';
     else submitLabel.textContent = action;
@@ -159,8 +166,8 @@
     } else if (hasFiles && googleSelected) {
       hint.textContent = 'Google uses AI Mode when you attach files.';
     } else if (multiple) {
-      const aiCount = selectedServiceIds.size - (googleSelected ? 1 : 0);
-      if (!selectedServiceIds.size) {
+      const aiCount = count - (googleSelected ? 1 : 0);
+      if (!count) {
         hint.textContent = 'Select at least one service.';
       } else if (!hasContent) {
         hint.textContent = 'Enter text or attach files to continue.';
@@ -232,8 +239,10 @@
   function toggleAllServices() {
     if (phase !== 'editing' || !multiple) return;
     const select = !allServicesSelected();
-    selectedServiceIds.clear();
-    if (select) for (const { id } of services) selectedServiceIds.add(id);
+    for (const { id } of services) {
+      if (select) selectedServiceIds.add(id);
+      else selectedServiceIds.delete(id);
+    }
     saveMultipleSelection();
     editDraft();
     input.focus();
@@ -409,7 +418,19 @@
     }
   }
 
-  for (const [index, service] of services.entries()) {
+  function renderServices() {
+    buttons.length = 0;
+    grid.replaceChildren();
+    for (const [index, service] of services.entries()) buttons.push(serviceButton(service, index));
+    grid.append(...buttons);
+    // Up to four columns stay compact and centered; see .service-grid in styles.css.
+    grid.style.setProperty('--service-count', String(services.length));
+    grid.style.setProperty('--service-columns-narrow', String(Math.min(services.length, 4)));
+    grid.style.setProperty('--service-columns-small', String(Math.min(services.length, 3)));
+    shortcutRange.textContent = `Alt / Option + ${services.length === 1 ? '1' : `1–${services.length}`}`;
+  }
+
+  function serviceButton(service, index) {
     const button = document.createElement('button');
     button.className = 'service service-option';
     button.type = 'button';
@@ -433,9 +454,24 @@
     indicator.setAttribute('aria-hidden', 'true');
     button.append(icon, name, indicator);
     button.addEventListener('click', () => selectService(service.id));
-    buttons.push(button);
-    grid.append(button);
+    return button;
   }
+
+  function readLayout() {
+    services = RelayLayout.visibleServices(RelayLayout.parse(readPreference(RelayLayout.storageKey)));
+  }
+
+  // The options page saves the layout; apply it to open launchers right away.
+  window.addEventListener('storage', (event) => {
+    if (event.key !== null && event.key !== RelayLayout.storageKey) return;
+    readLayout();
+    if (!services.includes(selected)) {
+      const savedId = readPreference('launcher:selected');
+      selected = services.find((service) => service.id === savedId) || services[0];
+    }
+    renderServices();
+    updateControls();
+  });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -490,9 +526,10 @@
     if (phase !== 'editing' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.isComposing || composing || event.keyCode === 229) return;
     // On macOS Option changes event.key (e.g. Option+1 becomes ¡). Physical
     // Digit codes keep the shortcut consistent and prevent symbol insertion.
-    if (event.altKey && !event.shiftKey && /^Digit[1-7]$/.test(event.code)) {
+    const shortcut = event.altKey && !event.shiftKey && services[Number(/^Digit([1-9])$/.exec(event.code)?.[1]) - 1];
+    if (shortcut) {
       event.preventDefault();
-      selectService(services[Number(event.code.slice(-1)) - 1].id);
+      selectService(shortcut.id);
       return;
     }
     if (event.altKey || event.target.closest('textarea, input, select, [contenteditable]')) return;
@@ -532,8 +569,24 @@
   window.addEventListener('focus', focusPromptOnPageEntry);
 
   restorePreferences();
+  renderServices();
   updateControls();
+  // Text from Ask with Relay is read once and removed, so a reload does not restore it.
+  async function takePrefill() {
+    try {
+      const token = new URLSearchParams(window.location.search || '').get('prefill');
+      if (!token || !/^[0-9a-f-]{36}$/.test(token)) return '';
+      const key = `prefill:${token}`;
+      const text = (await chrome.storage.session.get(key))[key];
+      await chrome.storage.session.remove(key);
+      return typeof text === 'string' ? text : '';
+    } catch {
+      return '';
+    }
+  }
+
   const restored = (async () => {
+    const prefill = takePrefill();
     try {
       const response = await sendRequest({ action: 'launcher-job', restoreDraft: true });
       if (!response?.ok) throw new Error(response?.error || 'Reload the extension to enable automatic sending.');
@@ -542,8 +595,14 @@
       status.textContent = error.message || String(error);
     } finally {
       if (phase === 'restoring') phase = 'editing';
+      const text = await prefill;
+      const fill = text && phase === 'editing' && !input.value && !attachments.length && !currentJobId;
+      if (fill) input.value = text;
       updateControls();
-      focusPromptOnPageEntry();
+      if (fill) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(text.length, text.length);
+      } else focusPromptOnPageEntry();
     }
   })();
 

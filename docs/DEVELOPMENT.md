@@ -6,10 +6,12 @@ Relay is a Chrome Manifest V3 extension written in plain JavaScript, HTML, and C
 | --- | --- |
 | `manifest.json` | New-tab override, toolbar action, permissions, keyboard commands, and script registration. |
 | `newtab.html`, `newtab.js`, `styles.css`, `theme.css` | Composer, file picker, service selection, shortcuts, results, and draft recovery. |
+| `layout.js` | Service order and visibility shared by the launcher and options page. |
+| `options.html`, `options.js`, `options.css` | Reorder and hide launcher services. |
 | `sites.js` | Service order, supported hosts, new-chat URLs, and selectors for chat controls and delete menus. Google uses a separate AI Mode route for requests with files. |
 | `attachments.js` | Shared limits, metadata, payload validation, decoding, and file input matching. |
 | `drafts.js` | Protects existing website drafts and tracks text inserted by the current job. |
-| `background.js` | Validates launcher requests, coordinates tabs and delivery, keeps session drafts, and reports failures. |
+| `background.js` | Validates launcher requests, coordinates tabs, tab groups and delivery, keeps session drafts, handles **Ask with Relay**, and reports failures. |
 | `content.js` | Site shortcuts, editor and file input handling, and submission checks. |
 | `page-main.js` | Page-context bridge for Gemini and Doubao uploads and Doubao submission. |
 | `tests/` | Node regressions for manifest/catalog, composer, worker, and page adapters. |
@@ -22,6 +24,9 @@ The launcher, worker, and provider adapters own their respective transitions. Dr
 | --- | --- | --- |
 | Launcher | `newtab.js`: restoring → editing → submitting → waiting → editing. Empty single drafts and single Google searches navigate the tab directly and stay in editing, because the user can cancel that navigation. | Match status by request ID. After a missing launch acknowledgement, wait on the record for that request ID. Bound each status request and retry failed reads until the worker answers, with no replay. Unlock only when the worker reports the job's result or answers without the job. |
 | Destinations | `newtab.js`: single selection ↔ multiple selection. Both selections survive mode changes. **Select all** / **Clear all** replaces the multiple selection. | Store the user's single choice, mode and multiple selection when the user changes them. A selection restored or narrowed by a job is not stored. In multiple mode, a nonempty selection and draft are required. |
+| Service layout | `options.js` saves `launcher:layout` (order and hidden IDs) on each change; `layout.js` resolves it against the catalog. Open launchers rerender on the `storage` event. | Unknown IDs are dropped, missing ones are appended visible, and one service always stays visible. Destinations, `Alt+number` and the grid follow the visible order. Hidden services keep their multiple-mode choice but are never sent. |
+| Tab groups | `background.js`: each multiple job creates a `Relay Group HH:MM` group on its first tab and records `groupId` in the job. | Tabs open one at a time in destination order so the group is created once and stays ordered. A retry after a result that was not fully confirmed reuses the group if it still exists. Grouping errors leave the tab ungrouped and do not affect delivery. |
+| Ask with Relay | `background.js` stores the selection under a random `prefill:` key and opens `newtab.html?prefill=<key>` beside the page. `newtab.js` reads and removes it after draft restore. | The text never enters the URL. It fills only an empty composer with no recovered job and is never sent automatically. |
 | Launcher focus | `newtab.js` focuses the prompt when Chrome returns focus to the page or a service is selected. The focus command can replace the empty new-tab page in the same tab. | Preserve a focused control on page entry and keep existing drafts in place. Once `beforeunload` reports a pending navigation, including one typed in the address bar, ignore Enter and page-entry focus until the user edits or clicks. |
 | Keyboard and dragging | `newtab.js`: IME composition starts and ends independently. File drag feedback is active until leaving the composer or dropping files. | Suppress submit and service shortcuts during composition. Accept file changes while editing. |
 | Files | `newtab.js`: selected → validated → reading → encoded payload. Restore files from the running worker's memory after launcher navigation. | A restarted worker has only metadata, so missing files block submission until reselected or removed. The composer stays locked during file reads. |
@@ -63,5 +68,6 @@ Use a separate Chrome profile for browser checks. Block external traffic or reso
 - **Delivery.** Check two consecutive sends, a slow attachment, an existing website draft with files, and an upload that never appears. Verify that an unconfirmed send clicks once and keeps the original draft recoverable. Check that a partial multi-service result excludes confirmed destinations from the default retry.
 - **Delete shortcut.** Use a fixture with more than one conversation. Verify that the shortcut selects the delete action for the current one and stops if the URL changes while the menu is opening. Use fixtures to exercise deletion and confirmation.
 - **Launcher.** Check overridden new tabs, ordinary Google search, Google AI Mode, file-only chat, and clipboard and IME shortcuts.
+- **Groups, options and Ask with Relay.** Check that a multi-service send opens one expanded group in launcher order, that hiding and reordering in the options page updates an open launcher, and that long or multiline selections arrive in the composer as expected.
 
 For a release, move the unreleased notes under a dated version heading and match that version in `manifest.json`. Check the READMEs, privacy disclosure, asset references and final diff before tagging the verified commit.

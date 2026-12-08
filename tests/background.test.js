@@ -37,6 +37,7 @@ function createHarness(initialTabs, {
   afterNavigate = () => {},
   afterStorageRead = () => {},
   now = Date.now,
+  groupFails = false,
 } = {}) {
   const tabs = initialTabs.map((tab) => ({ status: 'complete', ...tab }));
   const records = {
@@ -45,7 +46,14 @@ function createHarness(initialTabs, {
     submitted: [],
     notifications: [],
     shortcuts: [],
+    menus: [],
   };
+  // Tab groups by ID: { windowId, tabIds, title, collapsed }.
+  const groups = new Map();
+  let nextGroupId = 1;
+  let nextToken = 1;
+  let installedListener;
+  let menuClickListener;
   let runtimeMessageListener;
   let actionClickListener;
   let commandListener;
@@ -63,7 +71,18 @@ function createHarness(initialTabs, {
       async set(values) { if (storageFails) throw new Error('Session storage unavailable'); Object.assign(session, JSON.parse(JSON.stringify(values))); },
       async remove(key) { delete session[key]; },
     } },
+    tabGroups: {
+      async update(groupId, properties) {
+        if (!groups.has(groupId)) throw new Error('No group with this ID');
+        Object.assign(groups.get(groupId), properties);
+      },
+    },
+    contextMenus: {
+      create(properties, callback) { records.menus.push(properties); callback?.(); },
+      onClicked: { addListener(listener) { menuClickListener = listener; } },
+    },
     runtime: {
+      onInstalled: { addListener(listener) { installedListener = listener; } },
       getURL: (path) => `chrome-extension://test/${path}`,
       async getPlatformInfo() { return {}; },
       onMessage: {
@@ -86,6 +105,14 @@ function createHarness(initialTabs, {
     },
     tabs: {
       onRemoved: { addListener(listener) { tabRemovedListener = listener; } },
+      async group({ groupId, tabIds, createProperties }) {
+        if (groupFails) throw new Error('Grouping is unavailable');
+        if (groupId !== undefined && !groups.has(groupId)) throw new Error('No group with this ID');
+        const id = groupId ?? nextGroupId++;
+        if (!groups.has(id)) groups.set(id, { windowId: createProperties?.windowId, tabIds: [] });
+        groups.get(id).tabIds.push(tabIds);
+        return id;
+      },
       async query(queryInfo) {
         if (!queryInfo.url) return [];
         const patterns = Array.isArray(queryInfo.url) ? queryInfo.url : [queryInfo.url];
@@ -160,7 +187,8 @@ function createHarness(initialTabs, {
     clearTimeout,
     setInterval,
     clearInterval,
-    Date: { now },
+    Date: Object.assign(function FakeDate(...args) { return new Date(...args); }, { now }),
+    crypto: { randomUUID: () => `00000000-0000-4000-8000-${String(nextToken++).padStart(12, '0')}` },
   });
   context.globalThis = context;
   context.importScripts = () => {
@@ -181,7 +209,7 @@ function createHarness(initialTabs, {
     }
     assert.fail('Launcher delivery did not finish');
   }
-  return { records, request, waitForLauncher, session, runtimeMessageListener, actionClickListener, commandListener, tabRemovedListener };
+  return { records, request, waitForLauncher, session, groups, tabs, runtimeMessageListener, actionClickListener, commandListener, tabRemovedListener, installedListener, menuClickListener };
 }
 
 const launcherTab = {id: 1, windowId: 1, index: 0, url: 'chrome-extension://test/newtab.html'};
@@ -637,4 +665,82 @@ test('multiple delivery leaves a matching tab alone when it is navigating elsewh
   assert.deepEqual(h.records.updated, []);
   assert.equal(h.records.created.length, 1);
   assert.equal(h.records.submitted[0].tabId, h.records.created[0].id);
+});
+
+test('multi-service delivery opens tabs in launcher order inside one expanded Relay group', async () => {
+  const h = createHarness([launcherTab]);
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['doubao', 'google', 'claude'], multiple: true });
+  const job = await h.waitForLauncher();
+  assert.deepEqual(Array.from(job.result.results, ({ siteId }) => siteId), ['doubao', 'google', 'claude']);
+  assert.deepEqual(h.records.created.map(({ url }) => new URL(url).hostname), ['www.doubao.com', 'www.google.com', 'claude.ai']);
+  assert.equal(h.groups.size, 1);
+  const [[groupId, group]] = h.groups;
+  assert.equal(job.groupId, groupId);
+  assert.deepEqual(group.tabIds, h.records.created.map(({ id }) => id));
+  assert.equal(group.windowId, 1);
+  assert.match(group.title, /^Relay Group \d\d:\d\d$/);
+  assert.equal(group.collapsed, false);
+});
+
+test('a single-service send stays in the launcher tab without a group', async () => {
+  const h = createHarness([launcherTab]);
+  await h.request({ action: 'launch-prompt', prompt: 'one', siteIds: ['claude'] });
+  await h.waitForLauncher();
+  assert.equal(h.groups.size, 0);
+});
+
+test('a retry after a result that needs attention joins the earlier group until it is closed', async () => {
+  const h = createHarness([launcherTab], { stopSubmitFor: ['claude'] });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  const first = await h.waitForLauncher();
+  assert.equal(first.result.ok, false);
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['claude'], multiple: true });
+  await h.waitForLauncher();
+  assert.equal(h.groups.size, 1);
+  assert.equal(h.groups.get(first.groupId).tabIds.length, 3);
+  h.groups.delete(first.groupId);
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['claude'], multiple: true });
+  const third = await h.waitForLauncher();
+  assert.notEqual(third.groupId, first.groupId);
+  assert.deepEqual(h.groups.get(third.groupId).tabIds, [h.records.created.at(-1).id]);
+});
+
+test('a new question after a successful send starts a new group', async () => {
+  const h = createHarness([launcherTab]);
+  await h.request({ action: 'launch-prompt', prompt: 'first', siteIds: ['chatgpt', 'claude'], multiple: true });
+  const first = await h.waitForLauncher();
+  await h.request({ action: 'launch-prompt', prompt: 'second', siteIds: ['chatgpt', 'claude'], multiple: true });
+  const second = await h.waitForLauncher();
+  assert.notEqual(second.groupId, first.groupId);
+  assert.equal(h.groups.size, 2);
+});
+
+test('delivery continues with ungrouped tabs when grouping fails', async () => {
+  const h = createHarness([launcherTab], { groupFails: true });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['google', 'chatgpt'], multiple: true });
+  const job = await h.waitForLauncher();
+  assert.equal(job.result.ok, true);
+  assert.equal(h.records.created.length, 2);
+  assert.equal(job.groupId, undefined);
+});
+
+test('Ask with Relay opens a launcher next to the page with the selection in session memory only', async () => {
+  const h = createHarness([launcherTab, { id: 7, windowId: 3, index: 4, url: 'https://example.com/article' }]);
+  h.installedListener();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.records.menus)), [{ id: 'ask-with-relay', title: 'Ask with Relay', contexts: ['selection'] }]);
+  const selection = 'Selected 中文 & text?';
+  h.menuClickListener({ menuItemId: 'ask-with-relay', selectionText: selection }, { id: 7, windowId: 3, index: 4 });
+  await new Promise(setImmediate);
+  const [created] = h.records.created;
+  const token = new URL(created.url).searchParams.get('prefill');
+  assert.match(token, /^[0-9a-f-]{36}$/);
+  assert.equal(created.url.includes(encodeURIComponent('Selected')) || created.url.includes('Selected'), false);
+  assert.deepEqual({ windowId: created.windowId, index: created.index, openerTabId: created.openerTabId }, { windowId: 3, index: 5, openerTabId: 7 });
+  assert.equal(h.session[`prefill:${token}`], selection);
+  assert.equal(h.records.submitted.length, 0);
+
+  h.menuClickListener({ menuItemId: 'ask-with-relay', selectionText: '  ' }, { id: 7, windowId: 3, index: 4 });
+  h.menuClickListener({ menuItemId: 'other', selectionText: 'text' }, { id: 7, windowId: 3, index: 4 });
+  await new Promise(setImmediate);
+  assert.equal(h.records.created.length, 1);
 });
