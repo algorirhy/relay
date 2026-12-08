@@ -10,6 +10,7 @@
   const status = document.getElementById('status');
   const grid = document.querySelector('.service-grid');
   const modeSwitch = document.getElementById('multiple-mode');
+  const selectAllButton = document.getElementById('select-all');
   const copyButton = document.getElementById('copy-prompt');
   const deliveryActions = document.getElementById('delivery-actions');
   const composer = document.getElementById('composer');
@@ -35,6 +36,36 @@
 
   function destinations() {
     return multiple ? [...selectedServiceIds] : [selected.id];
+  }
+
+  // Preferences hold only the user's own choices. Selections restored or
+  // narrowed by a delivery job stay unsaved until the user changes them.
+  function readPreference(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+
+  function savePreference(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* Preference storage is optional. */ }
+  }
+
+  function saveMultipleSelection() {
+    savePreference('launcher:multiple', String(multiple));
+    savePreference('launcher:services', JSON.stringify([...selectedServiceIds]));
+  }
+
+  function restorePreferences() {
+    const savedId = readPreference('launcher:selected');
+    selected = services.find((service) => service.id === savedId) || services[0];
+    multiple = readPreference('launcher:multiple') === 'true';
+    let savedIds = null;
+    try { savedIds = JSON.parse(readPreference('launcher:services')); } catch { /* Keep the default. */ }
+    if (!Array.isArray(savedIds)) return;
+    selectedServiceIds.clear();
+    for (const { id } of services) if (savedIds.includes(id)) selectedServiceIds.add(id);
+  }
+
+  function allServicesSelected() {
+    return services.every(({ id }) => selectedServiceIds.has(id));
   }
 
   function editDraft() {
@@ -153,6 +184,9 @@
     input.disabled = locked;
     modeSwitch.disabled = locked;
     modeSwitch.checked = multiple;
+    selectAllButton.hidden = !multiple;
+    selectAllButton.disabled = locked;
+    selectAllButton.textContent = allServicesSelected() ? 'Clear all' : 'Select all';
     grid.setAttribute('data-multiple', String(multiple));
     grid.setAttribute('aria-label', multiple ? 'Choose services' : 'Choose a service');
     input.placeholder = multiple ? 'Search or ask the selected services…'
@@ -186,10 +220,21 @@
     if (multiple) {
       if (selectedServiceIds.has(id)) selectedServiceIds.delete(id);
       else selectedServiceIds.add(id);
+      saveMultipleSelection();
     } else {
       selected = service;
-      try { localStorage.setItem('launcher:selected', id); } catch { /* Preference storage is optional. */ }
+      savePreference('launcher:selected', id);
     }
+    editDraft();
+    input.focus();
+  }
+
+  function toggleAllServices() {
+    if (phase !== 'editing' || !multiple) return;
+    const select = !allServicesSelected();
+    selectedServiceIds.clear();
+    if (select) for (const { id } of services) selectedServiceIds.add(id);
+    saveMultipleSelection();
     editDraft();
     input.focus();
   }
@@ -460,8 +505,10 @@
   modeSwitch.addEventListener('change', () => {
     if (phase !== 'editing') return;
     multiple = modeSwitch.checked;
+    saveMultipleSelection();
     editDraft();
   });
+  selectAllButton.addEventListener('click', toggleAllServices);
   copyButton.addEventListener('click', async () => {
     const text = input.value;
     const stillCurrent = () => phase === 'editing' && !copyButton.hidden && input.value === text;
@@ -484,9 +531,7 @@
 
   window.addEventListener('focus', focusPromptOnPageEntry);
 
-  let savedSelection;
-  try { savedSelection = localStorage.getItem('launcher:selected'); } catch { /* Storage may be unavailable. */ }
-  selected = services.find((service) => service.id === savedSelection) || services[0];
+  restorePreferences();
   updateControls();
   const restored = (async () => {
     try {
@@ -509,10 +554,11 @@
       if (phase !== 'editing' || document.hidden) return;
       if (document.hasFocus()) {
         input.focus({ preventScroll: true });
-      } else if (message.fromNewTab && !input.value && !attachments.length && !multiple &&
-        selectedServiceIds.size === services.length && !currentJobId && !status.textContent) {
+      } else if (message.fromNewTab && !input.value && !attachments.length && !currentJobId && !status.textContent) {
         // Chrome focuses the contents when a replacement NTP navigates away from
         // its override URL. Replace this empty page with the same Relay UI.
+        // User destination choices are saved, and a job-driven selection always
+        // comes with a job or status, so the replacement keeps the destinations.
         phase = 'navigating';
         window.location.replace(chrome.runtime.getURL('newtab.html?focus=prompt'));
       }

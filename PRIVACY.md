@@ -10,7 +10,7 @@ Relay has no developer-operated backend, analytics, advertising, or tracking. It
 | --- | --- |
 | New-tab recovery task | Exact text, selected destinations, source tab and window, destination tabs, timestamps, per-service progress and results, and file metadata (name, MIME type, size, modified time) stored in `chrome.storage.session`. No cloud sync or local/sync storage of prompts. |
 | Attachment contents | Kept only in memory while composing, sending, and recovering an unsuccessful task. The running background worker can restore files after launcher navigation. If it restarts, reselect missing files. |
-| Last single-service choice | Service ID saved in extension-origin `localStorage`. |
+| Last service choices | Single-service ID, Multiple services on or off, and the selected multi-service IDs, saved in extension-origin `localStorage`. |
 | Google search | Terms appear in the destination URL and may enter browser history. |
 | Clipboard | Changed only by an explicit **Copy prompt** fallback; system clipboard history/sync settings then apply. |
 
@@ -36,7 +36,7 @@ Relay 没有开发者后端、使用分析、广告或跟踪，不截取 AI 回�
 | --- | --- |
 | 新标签页恢复任务 | 完整文字、所选服务、来源标签页和窗口、目标标签页、时间、各服务的发送进度和结果，以及文件元数据（文件名、MIME 类型、大小及修改时间）暂存在 `chrome.storage.session`，问题不写入 local/sync 存储或云端同步。 |
 | 文件内容 | 编辑、发送和恢复未成功的任务时只保留在内存中。运行中的后台可在启动器页面跳转后恢复附件。后台重启后需要重新选择缺失的文件。 |
-| 上次单选服务 | 服务 ID 保存在扩展来源的 `localStorage`。 |
+| 上次选择的服务 | 单选服务 ID、Multiple services 开关状态和多选服务 ID，保存在扩展来源的 `localStorage`。 |
 | Google 搜索 | 搜索词包含在目标 URL 中，可能进入浏览器历史。 |
 | 剪贴板 | 仅主动点击 **Copy prompt** 时覆盖；之后受系统剪贴板历史 / 同步设置影响。 |
 
