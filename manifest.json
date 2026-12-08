@@ -5,7 +5,11 @@
   "version": "2.0.0",
   "description": "Search Google or send prompts and files to one or more AI services from your Chrome new tab.",
   "homepage_url": "https://github.com/algorirhy/relay",
-  "permissions": ["tabs", "notifications", "storage"],
+  "permissions": ["tabs", "tabGroups", "contextMenus", "notifications", "storage"],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "commands": {
     "_execute_action": {
       "suggested_key": {

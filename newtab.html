@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="styles.css">
     <script src="sites.js" defer></script>
     <script src="attachments.js" defer></script>
+    <script src="layout.js" defer></script>
     <script src="newtab.js" defer></script>
   </head>
   <body>
@@ -51,7 +52,7 @@
 
       <div class="launcher-help" aria-label="Keyboard shortcuts">
         <span><kbd>Enter</kbd> to continue · <kbd>Shift+Enter</kbd> for a new line</span>
-        <span><kbd>Alt / Option + 1–7</kbd> to choose services and focus the input</span>
+        <span><kbd id="service-shortcuts">Alt / Option + 1–7</kbd> to choose services and focus the input</span>
         <span id="focus-shortcut" hidden><kbd></kbd> to focus the input in a fresh new tab</span>
       </div>
     </main>

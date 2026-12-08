@@ -97,6 +97,55 @@ async function createBackgroundTab(url, preferredWindowId) {
   }
 }
 
+function relayGroupTitle(timestamp) {
+  const time = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return `Relay Group ${time}`;
+}
+
+// Grouping is a convenience: a failure leaves the tab ungrouped and delivery continues.
+async function addToRelayGroup(job, tab) {
+  if (!chrome.tabGroups || !Number.isInteger(tab?.id)) return;
+  try {
+    if (Number.isInteger(job.groupId)) {
+      try {
+        await chrome.tabs.group({ groupId: job.groupId, tabIds: tab.id });
+        return;
+      } catch {
+        // The earlier group was closed; start a new one.
+      }
+    }
+    job.groupId = await chrome.tabs.group({ tabIds: tab.id, createProperties: { windowId: tab.windowId } });
+    await chrome.tabGroups.update(job.groupId, { title: relayGroupTitle(job.createdAt), collapsed: false });
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not group a Relay tab:`, error);
+  }
+}
+
+// Destinations prepare concurrently, but each opens its tab only after the one
+// before it, so the group follows the launcher order. A destination that fails
+// before opening a tab releases its turn when its delivery settles.
+function orderedTabOpeners(job) {
+  let previous = Promise.resolve();
+  return job.result.results.map(() => {
+    const turn = previous;
+    let release;
+    previous = new Promise((resolve) => { release = resolve; });
+    return {
+      release,
+      async open(url) {
+        await turn;
+        try {
+          const tab = await createBackgroundTab(url, job.windowId);
+          await addToRelayGroup(job, tab);
+          return tab;
+        } finally {
+          release();
+        }
+      },
+    };
+  });
+}
+
 function isLauncherUrl(value) {
   try {
     const url = new URL(value);
@@ -113,13 +162,13 @@ function isLauncherTab(tab) {
   return isLauncherAddress(tab.url) && (!tab.pendingUrl || isLauncherAddress(tab.pendingUrl));
 }
 
-async function prepareNewChat(site, job) {
+async function prepareNewChat(site, job, openTab) {
   // Preserve the Gemini account without navigating an existing conversation.
   const accountTab = job.multiple && site.preserveGoogleAccountPath ? await findFirstSiteTab(site, job.windowId) : null;
   const current = await chrome.tabs.get(job.tabId);
   if (!job.multiple && !isLauncherTab(current)) throw new Error('The launcher tab was changed before sending.');
   const url = site.aiModeUrl || RelaySites.getNewChatUrl(site.id, accountTab?.url);
-  const tab = await (job.multiple ? createBackgroundTab(url, job.windowId) : chrome.tabs.update(job.tabId, { url }));
+  const tab = await (job.multiple ? openTab(url) : chrome.tabs.update(job.tabId, { url }));
   return { tabId: tab?.id, url };
 }
 
@@ -166,12 +215,12 @@ function sendToDocument(tabId, message, timeoutMs) {
   });
 }
 
-async function deliverToChatService(site, job, attachments, navigation) {
+async function deliverToChatService(site, job, attachments, navigation, openTab) {
   let tabId;
   let mayHaveSubmitted = false;
   let preserveDestination = false;
   try {
-    const destination = await prepareNewChat(site, job);
+    const destination = await prepareNewChat(site, job, openTab);
     tabId = destination.tabId;
     if (!Number.isInteger(tabId)) throw new Error('Chrome did not return a usable tab.');
     if (!job.multiple) navigation.url = destination.url;
@@ -258,12 +307,12 @@ async function readLauncherJob(tabId) {
   return job;
 }
 
-async function openGoogleSearch(job) {
+async function openGoogleSearch(job, openTab) {
   try {
     if (!await recordTarget(job, 'google', { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job.id) {
       throw new Error('The launcher was closed before opening search.');
     }
-    const tab = await createBackgroundTab(RelaySites.getLaunchUrl('google', job.prompt), job.windowId);
+    const tab = await openTab(RelaySites.getLaunchUrl('google', job.prompt));
     return Number.isInteger(tab?.id) ? { status: 'confirmed', tabId: tab.id }
       : { status: 'unconfirmed', error: 'Chrome did not return a usable search tab.' };
   } catch (error) {
@@ -274,10 +323,12 @@ async function openGoogleSearch(job) {
 async function runLauncherJob(job, attachments) {
   try {
     const navigation = {};
-    await Promise.all(job.result.results.map(async ({ siteId, name, method }) => {
+    const openers = orderedTabOpeners(job);
+    await Promise.all(job.result.results.map(async ({ siteId, name, method }, index) => {
       const site = siteId === 'google' ? RelaySites.google : RelaySites.getSite(siteId);
-      const outcome = method === 'search' ? await openGoogleSearch(job)
-        : await deliverToChatService({ ...site, name }, job, attachments, navigation);
+      const { open, release } = openers[index];
+      const outcome = await (method === 'search' ? openGoogleSearch(job, open)
+        : deliverToChatService({ ...site, name }, job, attachments, navigation, open)).finally(release);
       await recordTarget(job, siteId, outcome).catch((error) => console.error(`${LOG_PREFIX} Could not save a destination result:`, error));
     }));
     const result = { ...job.result, ok: job.result.results.every(({ status }) => status === 'confirmed') };
@@ -341,7 +392,8 @@ async function startLauncherJob(message, sender, sendResponse) {
     files: attachments.map(RelayAttachments.metadata),
     result: {
       ok: false,
-      results: RelaySites.launcherServices.filter(({ id }) => ids.includes(id)).map(({ id, name }) => ({
+      // The launcher sends destinations in its display order.
+      results: ids.map((id) => RelaySites.launcherServices.find((service) => service.id === id)).map(({ id, name }) => ({
         siteId: id,
         name: id === 'google' && attachments.length ? 'Google AI Mode' : name,
         status: 'queued',
@@ -350,9 +402,11 @@ async function startLauncherJob(message, sender, sendResponse) {
     },
   };
   const started = await runSerially(launcherRecordQueue, tab.id, async () => {
-    const latest = message.requestId && (await chrome.storage.session.get(launcherKey(tab.id)))[launcherKey(tab.id)];
-    if (latest?.id === job.id) return false;
+    const latest = (message.requestId || multiple) && (await chrome.storage.session.get(launcherKey(tab.id)))[launcherKey(tab.id)];
+    if (message.requestId && latest?.id === job.id) return false;
     if (activeLauncherJobs.has(tab.id)) throw new Error('This tab already has a delivery in progress.');
+    // A retry after a result that needs attention joins the earlier Relay group.
+    if (multiple && latest?.multiple && !latest.result?.ok && Number.isInteger(latest.groupId)) job.groupId = latest.groupId;
     // Save text and file metadata before navigation; bytes stay in memory only.
     try {
       await chrome.storage.session.set({ [launcherKey(tab.id)]: job });
@@ -404,6 +458,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   })().catch((error) => sendResponse({ accepted: false, error: errorMessage(error) }));
   return true;
 });
+
+// Ask with Relay fills a new launcher with the selected text; the user sends it.
+// The text passes through session memory under a one-time token, never the URL.
+const ASK_MENU_ID = 'ask-with-relay';
+
+chrome.runtime.onInstalled?.addListener(() => {
+  chrome.contextMenus?.create({ id: ASK_MENU_ID, title: 'Ask with Relay', contexts: ['selection'] }, () => {
+    if (chrome.runtime.lastError) console.error(`${LOG_PREFIX} Could not add the context menu:`, chrome.runtime.lastError.message);
+  });
+});
+
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== ASK_MENU_ID || !info.selectionText?.trim()) return;
+  void askWithRelay(info.selectionText, tab);
+});
+
+async function askWithRelay(text, tab) {
+  const token = crypto.randomUUID();
+  const key = `prefill:${token}`;
+  try {
+    await chrome.storage.session.set({ [key]: text });
+    const createInfo = { url: chrome.runtime.getURL(`newtab.html?prefill=${token}`) };
+    if (Number.isInteger(tab?.id) && tab.id >= 0) {
+      Object.assign(createInfo, { windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id });
+    }
+    await chrome.tabs.create(createInfo);
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not open Relay with the selected text:`, error);
+    await chrome.storage.session.remove(key).catch(() => {});
+  }
+}
 
 chrome.action.onClicked.addListener((tab) => {
   chrome.tabs.create({ windowId: tab.windowId, url: chrome.runtime.getURL('newtab.html') })

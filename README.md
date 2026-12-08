@@ -30,7 +30,15 @@ Open a new tab or click Relay in the toolbar. Choose Google for a web search or 
 
 ## Send the same prompt to multiple AI chatbots
 
-Turn on **Multiple services**, choose your destinations (all seven start selected), and press **Enter**. **Select all** or **Clear all** changes every destination at once. Relay remembers the mode and the services you chose for the next new tab. Each service opens in a new background tab while the launcher stays open.
+Turn on **Multiple services**, choose your destinations (all seven start selected), and press **Enter**. **Select all** or **Clear all** changes every destination at once. Relay remembers the mode and the services you chose for the next new tab. Each service opens in a new background tab, in launcher order, inside a **Relay Group** tab group named with the send time (for example, `Relay Group 14:32`). The launcher stays open. A retry after a result that needs attention joins the same group while it is open.
+
+## Ask about selected text
+
+Select text on any page, right-click, and choose **Ask with Relay**. Relay opens a new launcher next to the page with the text in the composer. Nothing is sent until you press **Enter**, so you can add a question and check the destinations first.
+
+## Choose and order services
+
+Open Relay's options from `chrome://extensions` (**Details** → **Extension options**) or by right-clicking the toolbar icon. Drag services or use the arrow buttons to reorder them, and clear **Show** to hide a service you don't use. `Alt / Option + number` follows the visible order, and **Restore defaults** brings back all seven in their original order. Changes apply to open launchers immediately.
 
 ### Attachments
 
@@ -46,7 +54,7 @@ With files attached, Google uses Google AI Mode and requires a question. Without
 | --- | --- | --- |
 | Open a new Relay tab with the input focused | `⌘⇧Y` | `Ctrl+Shift+Y` |
 | Focus the input in a fresh Relay tab | `⌘⇧L` | `Ctrl+Shift+L` |
-| Select or toggle a service and focus the input | `Option+1–7` | `Alt+1–7` |
+| Select or toggle a service (by visible position) and focus the input | `Option+1–7` | `Alt+1–7` |
 | Submit, add a new line, or focus the input | `Enter`, `Shift+Enter`, `/` | `Enter`, `Shift+Enter`, `/` |
 | Start a new chat on the current supported AI site | `⌘⇧O` | `Ctrl+Shift+O` |
 | Delete the current conversation | `⌘⇧Backspace` | `Ctrl+Shift+Backspace` |

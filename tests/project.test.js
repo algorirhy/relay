@@ -56,7 +56,8 @@ test('manifest loads shared config before the content script', () => {
   assert.equal(manifest.name, 'Relay');
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual(manifest.chrome_url_overrides, { newtab: 'newtab.html' });
-  assert.deepEqual(manifest.permissions, ['tabs', 'notifications', 'storage']);
+  assert.deepEqual(manifest.permissions, ['tabs', 'tabGroups', 'contextMenus', 'notifications', 'storage']);
+  assert.deepEqual(manifest.options_ui, { page: 'options.html', open_in_tab: true });
   assert.deepEqual(manifest.icons, {
     16: 'icons/relay-16.png',
     32: 'icons/relay-32.png',
@@ -114,12 +115,26 @@ test('new tab loads the shared catalog and local scripts with no embedded websit
   }
 });
 
-test('the launcher uses an English interface and shared theme resources', () => {
-  const html = read('newtab.html');
-  assert.match(html, /<html lang="en">/);
-  assert.match(html, /href="theme\.css"/);
-  assert.doesNotMatch(html, /<style>|[\u3400-\u9fff]/);
-  assert.doesNotMatch(read('newtab.js'), /[\u3400-\u9fff]/);
+test('the launcher and options page use an English interface and shared theme resources', () => {
+  for (const [page, script] of [['newtab.html', 'newtab.js'], ['options.html', 'options.js']]) {
+    const html = read(page);
+    assert.match(html, /<html lang="en">/);
+    assert.match(html, /href="theme\.css"/);
+    assert.doesNotMatch(html, /<style>|[\u3400-\u9fff]/);
+    assert.doesNotMatch(read(script), /[\u3400-\u9fff]/);
+  }
+});
+
+test('the launcher and options page load the catalog and layout before their own script', () => {
+  for (const [page, script] of [['newtab.html', 'newtab.js'], ['options.html', 'options.js']]) {
+    const html = read(page);
+    assert.ok(html.indexOf('src="sites.js"') < html.indexOf('src="layout.js"'), page);
+    assert.ok(html.indexOf('src="layout.js"') < html.indexOf(`src="${script}"`), page);
+    assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
+    for (const resource of [...html.matchAll(/(?:src|href)="([^"]+)"/g)]) {
+      assert.ok(fs.existsSync(path.join(projectRoot, resource[1])), resource[1]);
+    }
+  }
 });
 
 test('release documentation matches the manifest version', () => {

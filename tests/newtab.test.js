@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createHarness({ saved = null, storage = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0 } = {}) {
+async function createHarness({ saved = null, storage = {}, search = '', session = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0 } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName;
@@ -14,7 +14,7 @@ async function createHarness({ saved = null, storage = {}, storageFails = false,
       this.children = [];
       this.attributes = {};
       this.dataset = {};
-      this.style = {};
+      this.style = { setProperty(name, value) { this[name] = value; } };
       this.value = '';
     }
     addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
@@ -29,10 +29,11 @@ async function createHarness({ saved = null, storage = {}, storageFails = false,
     setAttribute(name, value) { this.attributes[name] = value; }
     focus() { document.activeElement = this; }
     select() { this.selected = true; }
+    setSelectionRange(start, end) { this.selection = [start, end]; }
     closest() { return ['textarea', 'input', 'select'].includes(this.tagName) || this.attributes.contenteditable !== undefined ? this : null; }
     requestSubmit() { this.submitCount = (this.submitCount || 0) + 1; this.emit('submit'); }
   }
-  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'delivery-actions', 'multiple-mode', 'select-all', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
+  const elements = Object.fromEntries(['prompt', 'launcher-form', 'submit-button', 'submit-label', 'service-hint', 'status', 'delivery-actions', 'multiple-mode', 'select-all', 'copy-prompt', 'composer', 'attachment-button', 'attachment-input', 'attachment-list', 'attachment-limit', 'service-shortcuts'].map((id) => [id, new Element(id === 'prompt' ? 'textarea' : 'div')]));
   const grid = new Element();
   const focusShortcut = new Element();
   focusShortcut.hidden = true;
@@ -51,6 +52,7 @@ async function createHarness({ saved = null, storage = {}, storageFails = false,
   const window = Object.assign(new Element('window'), {
     setTimeout(callback) { timers.push(callback); },
     location: {
+      search,
       assign(url) {
         if (navigationFails) throw new Error('Navigation blocked');
         records.navigated.push(url);
@@ -63,6 +65,7 @@ async function createHarness({ saved = null, storage = {}, storageFails = false,
   let runtimeMessageListener;
   const context = vm.createContext({
     URL,
+    URLSearchParams,
     File,
     atob,
     setTimeout, clearTimeout,
@@ -85,6 +88,10 @@ async function createHarness({ saved = null, storage = {}, storageFails = false,
     } } },
     chrome: {
       commands: { async getAll() { return [{ name: 'focus-relay', shortcut: 'Customized' }]; } },
+      storage: { session: {
+        async get(key) { return { [key]: session[key] }; },
+        async remove(key) { delete session[key]; },
+      } },
       runtime: {
         getURL: (path) => `chrome-extension://test/${path}`,
         onMessage: { addListener(listener) { runtimeMessageListener = listener; } },
@@ -113,7 +120,7 @@ async function createHarness({ saved = null, storage = {}, storageFails = false,
       setItem(key, value) { if (storageFails) throw new Error('Blocked'); records.stored.push([key, value]); },
     },
   });
-  for (const file of ['sites.js', 'attachments.js', 'newtab.js']) vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
+  for (const file of ['sites.js', 'attachments.js', 'layout.js', 'newtab.js']) vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const choose = (id) => grid.children.find((button) => button.dataset.service === id).emit('click');
   const type = (text) => { elements.prompt.value = text; elements.prompt.emit('input'); };
@@ -694,4 +701,94 @@ test('returning to Relay after an unconfirmed single send requires an explicit r
   h.elements['delivery-actions'].children[0].emit('click');
   await h.settle();
   assert.equal(h.records.messages.filter(({ action }) => action === 'launch-prompt').length, 1);
+});
+
+const layoutStorage = (order, hidden = []) => ({ 'launcher:layout': JSON.stringify({ order, hidden }) });
+const pressedIds = (h) => h.grid.children.filter((button) => button.attributes['aria-pressed'] === 'true').map((button) => button.dataset.service);
+
+test('the options layout orders and hides services, and Alt + number follows the visible order', async () => {
+  const h = await createHarness({ storage: layoutStorage(['claude', 'google', 'gemini'], ['chatgpt']) });
+  assert.deepEqual(h.grid.children.map((button) => button.dataset.service), ['claude', 'google', 'gemini', 'grok', 'deepseek', 'doubao']);
+  assert.deepEqual(h.grid.children.map((button) => button.attributes['aria-keyshortcuts']), ['Alt+1', 'Alt+2', 'Alt+3', 'Alt+4', 'Alt+5', 'Alt+6']);
+  assert.equal(h.elements['service-shortcuts'].textContent, 'Alt / Option + 1–6');
+  assert.deepEqual([h.grid.style['--service-count'], h.grid.style['--service-columns-narrow'], h.grid.style['--service-columns-small']], ['6', '4', '3']);
+  assert.deepEqual(pressedIds(h), ['claude'], 'the first visible service is the default');
+  h.document.emit('keydown', { altKey: true, code: 'Digit2', key: '™' });
+  assert.deepEqual(pressedIds(h), ['google']);
+  assert.equal(h.document.emit('keydown', { altKey: true, code: 'Digit7', key: '¶' }).defaultPrevented, undefined);
+  assert.deepEqual(pressedIds(h), ['google']);
+});
+
+test('a hidden single choice falls back to the first visible service without changing the saved choice', async () => {
+  const h = await createHarness({ saved: 'chatgpt', storage: layoutStorage(['grok'], ['chatgpt']) });
+  assert.deepEqual(pressedIds(h), ['grok']);
+  assert.equal(h.records.stored.some(([key]) => key === 'launcher:selected'), false);
+});
+
+test('multiple mode sends visible choices in display order and keeps hidden choices for later', async () => {
+  const h = await createHarness({ storage: {
+    ...layoutStorage(['doubao', 'claude', 'google'], ['chatgpt']),
+    'launcher:multiple': 'true',
+    'launcher:services': JSON.stringify(['chatgpt', 'google', 'doubao']),
+  } });
+  assert.deepEqual(pressedIds(h), ['doubao', 'google']);
+  h.type('compare');
+  assert.equal(h.elements['submit-label'].textContent, 'Send to 2 services');
+  const selectAll = h.elements['select-all'];
+  assert.equal(selectAll.textContent, 'Select all');
+  selectAll.emit('click');
+  assert.equal(pressedIds(h).length, 6);
+  selectAll.emit('click');
+  assert.deepEqual(pressedIds(h), []);
+  assert.deepEqual(h.records.stored.at(-1), ['launcher:services', '["chatgpt"]']);
+  h.choose('google'); h.choose('doubao');
+  h.elements['launcher-form'].emit('submit'); await h.settle();
+  assert.deepEqual(h.records.messages.find(({ action }) => action === 'launch-prompt').siteIds, ['doubao', 'google']);
+});
+
+test('an open launcher applies a layout saved from the options page', async () => {
+  const storage = {};
+  const h = await createHarness({ saved: 'chatgpt', storage });
+  h.type('keep this draft');
+  assert.deepEqual(pressedIds(h), ['chatgpt']);
+  Object.assign(storage, layoutStorage(['deepseek', 'google'], ['chatgpt', 'claude', 'gemini', 'grok', 'doubao']));
+  h.window.emit('storage', { key: 'launcher:layout' });
+  assert.deepEqual(h.grid.children.map((button) => button.dataset.service), ['deepseek', 'google']);
+  assert.deepEqual(pressedIds(h), ['deepseek']);
+  assert.equal(h.elements['service-shortcuts'].textContent, 'Alt / Option + 1–2');
+  assert.equal(h.grid.style['--service-count'], '2');
+  assert.equal(h.elements.prompt.value, 'keep this draft');
+  delete storage['launcher:layout'];
+  h.window.emit('storage', { key: 'launcher:layout' });
+  assert.equal(h.grid.children.length, 7);
+  assert.deepEqual(pressedIds(h), ['deepseek'], 'a still-visible choice is kept');
+});
+
+test('Ask with Relay text fills the composer once without sending', async () => {
+  const token = '00000000-0000-4000-8000-000000000001';
+  const session = { [`prefill:${token}`]: 'Explain this 中文 text' };
+  const h = await createHarness({ search: `?prefill=${token}`, session });
+  assert.equal(h.elements.prompt.value, 'Explain this 中文 text');
+  assert.equal(h.document.activeElement, h.elements.prompt);
+  const end = 'Explain this 中文 text'.length;
+  assert.deepEqual(h.elements.prompt.selection, [end, end]);
+  assert.equal(h.elements['submit-label'].textContent, 'Search');
+  assert.deepEqual(session, {});
+  assert.equal(h.records.messages.some(({ action }) => action === 'launch-prompt'), false);
+  assert.deepEqual(h.records.navigated, []);
+});
+
+test('a malformed token or a recovered draft is never replaced by Ask with Relay text', async () => {
+  const bad = { 'prefill:bad': 'Do not use' };
+  const malformed = await createHarness({ search: '?prefill=bad', session: bad });
+  assert.equal(malformed.elements.prompt.value, '');
+  assert.deepEqual(bad, { 'prefill:bad': 'Do not use' });
+
+  const token = '00000000-0000-4000-8000-000000000002';
+  const session = { [`prefill:${token}`]: 'Selected text' };
+  const job = { id: 'saved', state: 'complete', prompt: 'Recovered question', siteIds: ['claude'], multiple: false,
+    result: { ok: false, results: [{ siteId: 'claude', name: 'Claude', status: 'stopped', error: 'Signed out' }] } };
+  const restored = await createHarness({ search: `?prefill=${token}`, session, initialJob: job });
+  assert.equal(restored.elements.prompt.value, 'Recovered question');
+  assert.deepEqual(session, {});
 });
