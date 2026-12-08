@@ -24,4 +24,4 @@ Upstream paths are `packages/static-svg/icons/`. The marks identify their respec
 
 ## UI icons
 
-`ui/paperclip.svg` and `ui/check.svg` are regular icons from `assets/regular/` in [Phosphor Icons](https://github.com/phosphor-icons/core). See [the MIT license](./ui/LICENSE).
+`ui/paperclip.svg` and `ui/check.svg` are regular icons from `assets/regular/` in [Phosphor Icons](https://github.com/phosphor-icons/core). See [the MIT license](./ui/LICENSE). `ui/gear.svg` is drawn for Relay as an outlined gear that matches their stroke weight.

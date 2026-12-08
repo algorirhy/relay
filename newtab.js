@@ -546,6 +546,11 @@
     editDraft();
   });
   selectAllButton.addEventListener('click', toggleAllServices);
+  document.getElementById('open-options').addEventListener('click', () => {
+    void chrome.runtime.openOptionsPage().catch(() => {
+      status.textContent = 'Open Relay options from chrome://extensions.';
+    });
+  });
   copyButton.addEventListener('click', async () => {
     const text = input.value;
     const stillCurrent = () => phase === 'editing' && !copyButton.hidden && input.value === text;
