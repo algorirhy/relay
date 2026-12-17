@@ -38,9 +38,9 @@ Select text on any page, right-click, and choose **Ask with Relay**. Relay opens
 
 ## Choose and order services
 
-Open Relay's options from `chrome://extensions` (**Details** → **Extension options**) or by right-clicking the toolbar icon. Drag services or use the arrow buttons to reorder them, and clear **Show** to hide a service you don't use. `Alt / Option + number` follows the visible order, and **Restore defaults** brings back all seven in their original order. Changes apply to open launchers immediately.
+Click the gear button in the top-right corner of Relay, open options from `chrome://extensions` (**Details** → **Extension options**), or right-click the toolbar icon. Drag services or use the arrow buttons to reorder them, and clear **Show** to hide a service you don't use. `Alt / Option + number` follows the visible order, and **Restore defaults** brings back all seven in their original order. Changes apply to open launchers immediately.
 
-### Attachments
+## Attachments
 
 Click **Attach**, drop files onto the composer, or paste an image. Relay allows up to **5 files**, **10 MB per file** and **20 MB total**. Supported formats depend on the provider, and the chat services accept file-only drafts when their site supports it.
 

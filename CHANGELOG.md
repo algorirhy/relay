@@ -4,7 +4,7 @@
 
 ### Delivery and recovery
 
-- Keep single-service sends in the current tab and open fresh background tabs for multi-service sends.
+- Keep single-service sends in the current tab and open fresh tabs for multi-service sends.
 - Protect existing site drafts, including attachments. Verify the destination document and requested files before clicking Send at most once per service. A matching new user message confirms delivery.
 - Track each service independently and preserve the draft when a result needs attention. Unconfirmed sends stay available for review. Multi-service retries default to destinations that stopped before submission.
 - Restore attachments from the running worker when returning to Relay after a failed single-service send.
@@ -23,8 +23,8 @@
 - Remember Multiple services and the selected services for the next new tab. Switching modes after a partial result no longer saves the narrowed retry selection.
 - Add **Select all** / **Clear all** in multiple mode.
 - Open multi-service destinations in launcher order inside a `Relay Group` tab group named with the send time. Retries after a result that needs attention join the same group.
-- Switch to the first tab of a multi-service send, and close the launcher once every service confirms delivery. A launcher with results that need attention stays open in the background, and its notification brings it back. Each new result replaces that notification, so a repeated failure alerts again. Closing the launcher during a multi-service send no longer cancels the remaining services, including Gemini. **Open** shows a service's tab even after it moves to a sign-in page or while it is still loading.
-- Add an options page to reorder and hide services. `Alt / Option + number` follows the visible order, and a shorter row stays centered above the composer.
+- Switch to the first tab of a multi-service send, and close the launcher once every service confirms delivery. A launcher with results that need attention stays open in the background, and its notification brings it back. Starting a new send clears any earlier failure notification from that launcher, so a repeated failure alerts again. Closing the launcher during a multi-service send no longer cancels the remaining services, including Gemini. **Open** shows a service's tab even after it moves to a sign-in page or while it is still loading.
+- Add an options page (also reachable from the launcher's top-right gear button) to reorder and hide services. `Alt / Option + number` follows the visible order, and a shorter row stays centered above the composer.
 - Add **Ask with Relay** to the selected-text menu. It opens a launcher with the text filled in and does not send until you press Enter.
 
 ### Shortcuts
@@ -33,6 +33,7 @@
 - Delete the current conversation with `⌘⇧Backspace` on Mac or `Ctrl+Shift+Backspace` on Windows and Linux. ChatGPT and Grok use their native shortcut. Relay opens the current conversation's delete action on Claude, Gemini, DeepSeek, Doubao, and saved Google AI Mode threads. Confirm in the site dialog when one appears.
 - Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
 - Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.
+- Handle the new-chat shortcut only through Chrome's extension command, so rebinding or clearing it in `chrome://extensions/shortcuts` takes effect.
 
 ## 2.0.0 — 2026-11-14
 

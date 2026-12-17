@@ -47,7 +47,8 @@
     const match = dataUrl.match(dataUrlPattern);
     if (!match) throw new Error('An attachment could not be decoded.');
     const binary = atob(match[2]);
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
     return new File([bytes], name.replace(/[\\/\0]/g, '_'), { type: type || match[1], lastModified });
   }
 

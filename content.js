@@ -174,15 +174,6 @@
     return true;
   }
 
-  function handleNewChatShortcut(event) {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-        (IS_MAC ? event.ctrlKey : event.metaKey) ||
-        !currentSite() || !matchesShortcut(event, 'o', { shiftKey: true })) return;
-    event.preventDefault();
-    event.stopPropagation();
-    handleNewChat();
-  }
-
   function handleChatSearchShortcut(event) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         (IS_MAC ? event.ctrlKey : event.metaKey) || !matchesShortcut(event, 'k')) return;
@@ -788,7 +779,6 @@
     return false;
   });
 
-  document.addEventListener('keydown', handleNewChatShortcut, true);
   document.addEventListener('keydown', handleChatSearchShortcut, true);
   document.addEventListener('keydown', handleDeleteChatShortcut, true);
 })();

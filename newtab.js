@@ -2,6 +2,7 @@
   'use strict';
 
   const catalog = RelaySites.launcherServices;
+  const altKey = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || '') ? 'Option' : 'Alt';
   // Visible services in display order; the options page can hide and reorder them.
   let services = catalog;
   const input = document.getElementById('prompt');
@@ -435,7 +436,7 @@
     button.className = 'service service-option';
     button.type = 'button';
     button.dataset.service = service.id;
-    button.title = `Option+${index + 1}`;
+    button.title = `${altKey}+${index + 1}`;
     button.setAttribute('aria-keyshortcuts', `Alt+${index + 1}`);
     button.setAttribute('aria-pressed', 'false');
     const icon = document.createElement('img');

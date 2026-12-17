@@ -43,10 +43,11 @@ function createPage({
       return [];
     },
   };
+  let messageListener;
   const context = vm.createContext({
     URL, document, window, console,
     navigator: { platform },
-    chrome: { runtime: { onMessage: { addListener() {} } } },
+    chrome: { runtime: { onMessage: { addListener(listener) { messageListener = listener; } } } },
   });
   for (const source of sources) source.runInContext(context);
 
@@ -64,7 +65,12 @@ function createPage({
     for (const listener of listeners) listener(event);
     return event;
   }
-  return { clicks, keydown, window };
+  function sendMessage(message) {
+    let reply;
+    messageListener(message, {}, (value) => { reply = value; });
+    return reply;
+  }
+  return { clicks, keydown, sendMessage, window };
 }
 
 test('AI Mode opens thread search directly when the sidebar is visible', () => {
@@ -111,13 +117,11 @@ test('ordinary Google and providers with native chat search keep their own key e
   }
 });
 
-test('the new-chat chord leaves composing, extra-modifier and handled keydowns alone', () => {
+test('new chat runs only from the Chrome command, leaving page keydowns alone', () => {
   const chat = 'https://claude.ai/chat/1';
   const page = createPage({ url: chat });
-  for (const overrides of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { defaultPrevented: true }]) {
-    page.keydown({ key: 'O', shiftKey: true, ...overrides });
-    assert.equal(page.window.location.href, chat, JSON.stringify(overrides));
-  }
-  assert.equal(page.keydown({ key: 'O', shiftKey: true }).defaultPrevented, true);
+  assert.equal(page.keydown({ key: 'O', shiftKey: true }).defaultPrevented, false);
+  assert.equal(page.window.location.href, chat);
+  assert.equal(page.sendMessage({ action: 'new-chat' })?.ok, true);
   assert.equal(page.window.location.href, 'https://claude.ai/new');
 });

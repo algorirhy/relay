@@ -5,6 +5,7 @@
   const resetButton = document.getElementById('reset-layout');
   const saveStatus = document.getElementById('save-status');
   const { storageKey } = RelayLayout;
+  const altKey = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || '') ? 'Option' : 'Alt';
   let layout = load();
   let dragged = null;
 
@@ -59,7 +60,7 @@
     name.textContent = service.name;
     const shortcutLabel = document.createElement('span');
     shortcutLabel.className = 'service-shortcut';
-    shortcutLabel.textContent = hidden ? 'Hidden' : `Alt+${shortcut}`;
+    shortcutLabel.textContent = hidden ? 'Hidden' : `${altKey}+${shortcut}`;
 
     const up = control('↑', 'move-button', () => save(RelayLayout.move(layout, service.id, index - 1), { id: service.id, part: 'up' }));
     up.disabled = index === 0;

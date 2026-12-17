@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createHarness({ saved = null, storage = {}, search = '', session = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0 } = {}) {
+async function createHarness({ saved = null, storage = {}, search = '', session = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0, platform = 'MacIntel' } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName;
@@ -82,7 +82,7 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
       }
     },
     window,
-    navigator: clipboardMissing ? {} : { clipboard: { async writeText(text) {
+    navigator: clipboardMissing ? { platform } : { platform, clipboard: { async writeText(text) {
       if (clipboardFails) throw new Error('Permission denied');
       records.copied.push(text);
     } } },
@@ -803,4 +803,14 @@ test('the corner gear opens the options page', async () => {
   await h.settle();
   assert.equal(h.records.optionsOpened, 1);
   assert.deepEqual(h.records.navigated, []);
+});
+
+test('service button tooltips match the platform modifier key', async () => {
+  const mac = await createHarness({ platform: 'MacIntel' });
+  assert.equal(mac.grid.children[0].title, 'Option+1');
+  assert.equal(mac.grid.children[0].attributes['aria-keyshortcuts'], 'Alt+1');
+
+  const win = await createHarness({ platform: 'Win32' });
+  assert.equal(win.grid.children[0].title, 'Alt+1');
+  assert.equal(win.grid.children[0].attributes['aria-keyshortcuts'], 'Alt+1');
 });
