@@ -188,6 +188,13 @@
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files')?.set;
     if (setter) setter.call(input, transfer.files);
     else input.files = transfer.files;
+    // Check the assignment before the site sees it: an uploader may read the
+    // files in its change handler and then clear the input (Gemini does), so
+    // an empty input afterwards is not a failure. The composer preview that
+    // the caller waits for confirms the upload.
+    if (input.files.length !== files.length) {
+      throw new Error(`${siteId} did not accept the selected files.`);
+    }
 
     const frameworkChange = siteId === 'doubao'
       ? findFrameworkHandler(input, 'onChange', 'change')
@@ -202,10 +209,6 @@
     } else {
       input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-    }
-
-    if (input.files.length !== files.length) {
-      throw new Error(`${siteId} did not retain the selected files.`);
     }
 
     return files;

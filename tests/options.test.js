@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createOptions({ platform = 'MacIntel', commands = [] } = {}) {
+async function createOptions({ platform = 'MacIntel', commands = [], openFails = false } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName.toUpperCase();
@@ -38,7 +38,7 @@ async function createOptions({ platform = 'MacIntel', commands = [] } = {}) {
     focus() {}
   }
 
-  const elements = Object.fromEntries(['service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts']
+  const elements = Object.fromEntries(['service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts', 'shortcuts-status']
     .map((id) => [id, new Element()]));
   const window = new Element('window');
   const opened = [];
@@ -49,7 +49,10 @@ async function createOptions({ platform = 'MacIntel', commands = [] } = {}) {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     chrome: {
       commands: { getAll: async () => commands },
-      tabs: { create: async (properties) => { opened.push(properties.url); } },
+      tabs: { create: async (properties) => {
+        if (openFails) throw new Error('Cannot open this page');
+        opened.push(properties.url);
+      } },
     },
   });
   context.globalThis = context;
@@ -101,4 +104,11 @@ test('dragging over a row\'s own controls keeps its drop indicator', async () =>
   assert.equal(second.classList.contains('drop-after'), true, 'Entering the icon is not leaving the row');
   second.emit('dragleave', { relatedTarget: first });
   assert.equal(second.classList.contains('drop-after'), false);
+});
+
+test('Change shortcuts explains how to continue when Chrome cannot open its editor', async () => {
+  const page = await createOptions({ openFails: true });
+  page.elements['edit-shortcuts'].emit('click');
+  await new Promise(setImmediate);
+  assert.match(page.elements['shortcuts-status'].textContent, /chrome:\/\/extensions\/shortcuts/);
 });

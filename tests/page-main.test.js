@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const read = (file) => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8');
 
-function createHarness({ previewDelay = 0, proseMirror = false, richText = true, confirm = true, replace = false, acceptsText = true, initialDraft = '', alteredDraft = '', disappear = false, navigateAt = Infinity, preview = false, sendAfterTyping = false } = {}) {
+function createHarness({ clearsUpload = false, previewDelay = 0, proseMirror = false, richText = true, confirm = true, replace = false, acceptsText = true, initialDraft = '', alteredDraft = '', disappear = false, navigateAt = Infinity, preview = false, sendAfterTyping = false } = {}) {
   let clock = 1;
   let insertions = 0;
   let clicks = 0;
@@ -74,6 +74,8 @@ function createHarness({ previewDelay = 0, proseMirror = false, richText = true,
     if (event.type === 'change') {
       uploads += 1;
       previewAt = clock + previewDelay;
+      // Like Gemini, consume the files and reset the input for the next pick.
+      if (clearsUpload) upload.files = [];
     }
   };
   root.querySelectorAll = (selector) => hasPreview && selector.includes('[data-file-name]') ? [
@@ -319,6 +321,14 @@ test('Doubao waits for a slow upload as long as the other services do', async ()
   const harness = createHarness({ preview: true, previewDelay: 60000 });
   const response = await harness.submit('', [note]);
   assert.equal(response.ok, true, response.error);
+  assert.equal(harness.clicks(), 1);
+});
+
+test('an uploader that clears its input after reading the files still sends', async () => {
+  const harness = createHarness({ preview: true, clearsUpload: true });
+  const response = await harness.submit('Read notes.txt', [note]);
+  assert.equal(response.ok, true, response.error);
+  assert.equal(harness.uploads(), 1);
   assert.equal(harness.clicks(), 1);
 });
 

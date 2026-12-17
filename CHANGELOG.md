@@ -11,6 +11,7 @@
 - Fix a submission-check crash while waiting for Google AI Mode or text-only chat Send controls to become enabled.
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
 - Preserve paragraph and hard line breaks when verifying Grok and other ProseMirror drafts, so multiline prompts are not rejected because of rendered paragraph spacing.
+- Fix Gemini stopping after attaching files ("did not retain the selected files") when its uploader clears the file input after reading it. Relay now checks the file assignment before the site handles it and relies on the composer preview to confirm the upload.
 - Handle Doubao uploads and submission in one request. Give Doubao attachments the same upload and confirmation time as the other services, and verify multiline Doubao drafts by their real line breaks.
 - Recover a missing launcher acknowledgement using the existing job. Clear the draft when all destinations succeed.
 - Ignore Enter in the launcher while a navigation away is loading. A second Enter after typing a URL in the address bar no longer opens the selected service.
@@ -33,7 +34,7 @@
 - Delete the current conversation with `⌘⇧Backspace` on Mac or `Ctrl+Shift+Backspace` on Windows and Linux. ChatGPT and Grok use their native shortcut. Relay opens the current conversation's delete action on Claude, Gemini, DeepSeek, Doubao, and saved Google AI Mode threads. Confirm in the site dialog when one appears.
 - Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
 - Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.
-- Handle the new-chat shortcut only through Chrome's extension command, so rebinding or clearing it in `chrome://extensions/shortcuts` takes effect. The options page lists the assigned shortcuts, marks unassigned ones as **Not set**, and opens Chrome's shortcut editor.
+- Handle the new-chat shortcut only through Chrome's extension command, so rebinding or clearing it in `chrome://extensions/shortcuts` takes effect. The options page lists the assigned shortcuts, marks unassigned ones as **Not set**, and opens Chrome's shortcut editor, or explains how to open it if Chrome refuses.
 
 ## 2.0.0 — 2026-11-14
 

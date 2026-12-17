@@ -157,8 +157,12 @@
     }));
   }
 
+  const shortcutsStatus = document.getElementById('shortcuts-status');
   document.getElementById('edit-shortcuts').addEventListener('click', () => {
-    void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+    shortcutsStatus.textContent = '';
+    void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }).catch(() => {
+      shortcutsStatus.textContent = 'Could not open it. Enter chrome://extensions/shortcuts in the address bar.';
+    });
   });
   // Coming back from Chrome's shortcut page shows the new assignment.
   window.addEventListener('focus', () => { void renderCommands(); });
