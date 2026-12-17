@@ -45,6 +45,8 @@ function createHarness(initialTabs, {
     updated: [],
     submitted: [],
     notifications: [],
+    // Notification creates and clears, in order, as [action, id].
+    notificationEvents: [],
     removed: [],
     focusedWindows: [],
     shortcuts: [],
@@ -115,9 +117,10 @@ function createHarness(initialTabs, {
     notifications: {
       async create(id, options) {
         records.notifications.push({ id, ...options });
+        records.notificationEvents.push(['create', id]);
         return id || 'notification-id';
       },
-      async clear() { return true; },
+      async clear(id) { records.notificationEvents.push(['clear', id]); return true; },
       onClicked: { addListener(listener) { notificationClickListener = listener; } },
     },
     windows: {
@@ -759,6 +762,54 @@ test('a multiple send does not move a user who already left the launcher, and ke
   await back.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
   assert.equal((await back.waitForLauncher()).result.ok, true);
   assert.deepEqual(back.records.removed, []);
+});
+
+test('each launcher result replaces its earlier notification so a repeated failure alerts again', async () => {
+  const h = createHarness([launcherTab], { stopSubmitFor: ['claude'] });
+  const returnToLauncher = () => { h.tabs.find(({ id }) => id === 1).active = true; };
+  const settle = async () => { for (let index = 0; index < 5; index += 1) await new Promise(setImmediate); };
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  await h.waitForLauncher();
+  await settle();
+  returnToLauncher();
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['claude'], multiple: true });
+  await h.waitForLauncher();
+  await settle();
+  const id = 'relay-launcher:1';
+  assert.deepEqual(h.records.notificationEvents, [['clear', id], ['create', id], ['clear', id], ['create', id]]);
+  returnToLauncher();
+  await h.request({ action: 'launch-prompt', prompt: 'next', siteIds: ['chatgpt'], multiple: true });
+  await h.waitForLauncher();
+  await settle();
+  assert.deepEqual(h.records.removed, [1]);
+  assert.deepEqual(h.records.notificationEvents.slice(4), [['clear', id], ['clear', id]],
+    'Success and closing the launcher both clear the stale failure');
+});
+
+test('closing the launcher during a multiple send finishes delivery and still reports failures', async () => {
+  const h = createHarness([launcherTab], {
+    stopSubmitFor: ['claude'],
+    afterNavigate(tab) {
+      if (!tab.url.startsWith('https://chatgpt.com/')) return;
+      // The user closes the old launcher before any destination is recorded.
+      h.tabs.splice(h.tabs.findIndex(({ id }) => id === 1), 1);
+      h.tabRemovedListener(1);
+    },
+  });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude', 'grok'], multiple: true });
+  for (let index = 0; index < 60 && !h.records.notifications.length; index += 1) await new Promise(setImmediate);
+  assert.deepEqual(h.records.submitted.map(({ prompt }) => prompt), ['compare', 'compare']);
+  assert.equal(h.session['launcher:1'], undefined, 'No recovery record outlives the launcher');
+  const [notification] = h.records.notifications;
+  assert.equal(notification.id, '');
+  assert.match(notification.message, /^Stopped before submitting: Claude\. Relay was closed, so the request was not kept\.$/);
+});
+
+test('the first destination that opens becomes active when an earlier one fails to open', async () => {
+  const h = createHarness([launcherTab], { failCreateFor: ['https://chatgpt.com/'] });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  await h.waitForLauncher();
+  assert.deepEqual(h.records.created.map(({ url, active }) => ({ url, active })), [{ url: 'https://claude.ai/new', active: true }]);
 });
 
 test('a single-service send stays in the launcher tab without a group', async () => {

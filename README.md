@@ -30,7 +30,7 @@ Open a new tab or click Relay in the toolbar. Choose Google for a web search or 
 
 ## Send the same prompt to multiple AI chatbots
 
-Turn on **Multiple services**, choose your destinations (all seven start selected), and press **Enter**. **Select all** or **Clear all** changes every destination at once. Relay remembers the mode and the services you chose for the next new tab. Each service opens in a new tab, in launcher order, inside a **Relay Group** tab group named with the send time (for example, `Relay Group 14:32`), and Relay switches you to the first one. When every service confirms delivery, the launcher tab closes. If any result needs attention, the launcher stays open in the background with the results; click the notification to return to it. A retry from there joins the same group while it is open.
+Turn on **Multiple services**, choose your destinations (all seven start selected), and press **Enter**. **Select all** or **Clear all** changes every destination at once. Relay remembers the mode and the services you chose for the next new tab. Each service opens in a new tab, in launcher order, inside a **Relay Group** tab group named with the send time (for example, `Relay Group 14:32`), and Relay switches you to the first one. When every service confirms delivery, the launcher tab closes. If any result needs attention, the launcher stays open in the background with the results; click the notification to return to it. A retry from there joins the same group while it is open. Closing the launcher early does not stop the send; to stop one service, close its tab.
 
 ## Ask about selected text
 

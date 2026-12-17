@@ -5,6 +5,7 @@ importScripts('sites.js', 'attachments.js');
 
 const LOG_PREFIX = '[Relay]';
 const launcherRecordQueue = new Map();
+// Launcher tab ID → the job it is running.
 const activeLauncherJobs = new Map();
 // Retain failed-job files across launcher navigation without writing bytes to storage.
 const launcherAttachments = new Map();
@@ -145,8 +146,8 @@ function orderedTabOpeners(job) {
         await turn;
         try {
           const focus = focusPending && await launcherIsActive(job);
-          focusPending = false;
           const tab = await createTab(url, job.windowId, focus);
+          focusPending = false;
           await addToRelayGroup(job, tab);
           return tab;
         } finally {
@@ -194,10 +195,17 @@ function runSerially(queue, key, task) {
 }
 
 // A multiple job that needs attention keeps its launcher in the background;
-// clicking the notification brings that launcher back.
+// clicking the notification brings that launcher back. Each launcher has one
+// such notification, cleared when a later result or closing replaces it.
 const launcherNotificationId = (tabId) => `relay-launcher:${tabId}`;
 
-async function notifyResults(results, checkDestination, launcherTabId = null) {
+async function clearLauncherNotification(tabId) {
+  try { await chrome.notifications?.clear(launcherNotificationId(tabId)); } catch {}
+}
+
+async function notifyResults(results, { checkDestination = false, launcherTabId = null, launcherClosed = false } = {}) {
+  // Clear first: updating a notification that is still shown may not alert again.
+  if (Number.isInteger(launcherTabId)) await clearLauncherNotification(launcherTabId);
   const failures = results.filter((result) => result.status !== 'confirmed');
   if (!failures.length) return;
 
@@ -209,6 +217,7 @@ async function notifyResults(results, checkDestination, launcherTabId = null) {
     unconfirmed.length && `Check delivery: ${unconfirmed.map(({ name }) => name).join(', ')}.`,
     checkDestination && 'Your request is still in Relay. Use Back to recover it.',
     Number.isInteger(launcherTabId) && 'Click to return to Relay.',
+    launcherClosed && 'Relay was closed, so the request was not kept.',
   ].filter(Boolean).join(' ');
   await notify(title, message, Number.isInteger(launcherTabId) ? launcherNotificationId(launcherTabId) : '');
 }
@@ -251,7 +260,7 @@ async function deliverToChatService(site, job, attachments, navigation, openTab)
     if (loaded.pendingUrl || loaded.url !== initialPage.url) {
       throw new Error('The destination page changed before sending.');
     }
-    if (!await recordTarget(job, site.id, { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job.id) {
+    if (!await recordTarget(job, site.id, { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job) {
       throw new Error('The launcher was closed before sending.');
     }
     mayHaveSubmitted = true;
@@ -282,9 +291,10 @@ const launcherKey = (tabId) => `launcher:${tabId}`;
 
 async function recordTarget(job, siteId, fields) {
   return runSerially(launcherRecordQueue, job.tabId, async () => {
-    if (activeLauncherJobs.get(job.tabId) !== job.id) return false;
+    if (activeLauncherJobs.get(job.tabId) !== job) return false;
     Object.assign(job.result.results.find((target) => target.siteId === siteId), fields);
-    await chrome.storage.session.set({ [launcherKey(job.tabId)]: job });
+    // A multiple job outlives its launcher, but has no recovery record to keep.
+    if (!job.launcherClosed) await chrome.storage.session.set({ [launcherKey(job.tabId)]: job });
     return true;
   });
 }
@@ -303,7 +313,7 @@ async function readLauncherJob(tabId) {
     launcherAttachments.delete(tabId);
     return null;
   }
-  if (activeLauncherJobs.get(tabId) === job.id) return job;
+  if (activeLauncherJobs.get(tabId)?.id === job.id) return job;
   if (Date.now() - (job.finishedAt ?? job.createdAt) > 60 * 60 * 1000) {
     await chrome.storage.session.remove(key);
     launcherAttachments.delete(tabId);
@@ -325,7 +335,7 @@ async function readLauncherJob(tabId) {
 
 async function openGoogleSearch(job, openTab) {
   try {
-    if (!await recordTarget(job, 'google', { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job.id) {
+    if (!await recordTarget(job, 'google', { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job) {
       throw new Error('The launcher was closed before opening search.');
     }
     const tab = await openTab(RelaySites.getLaunchUrl('google', job.prompt));
@@ -351,13 +361,17 @@ async function runLauncherJob(job, attachments) {
     let checkDestination = false;
     let finished = false;
     let closeLauncher = false;
+    let launcherClosed = false;
     await runSerially(launcherRecordQueue, job.tabId, async () => {
-      if (activeLauncherJobs.get(job.tabId) !== job.id) return;
+      if (activeLauncherJobs.get(job.tabId) !== job) return;
       try {
-        // Do not recreate a recovery record after the source tab has been closed.
-        try { await chrome.tabs.get(job.tabId); } catch {
+        const tab = job.launcherClosed ? null : await chrome.tabs.get(job.tabId).catch(() => null);
+        if (!tab) {
+          // Do not recreate a recovery record after the source tab has been closed.
           await chrome.storage.session.remove(launcherKey(job.tabId));
           launcherAttachments.delete(job.tabId);
+          // A multiple job still reports what needs attention.
+          finished = launcherClosed = job.multiple;
           return;
         }
         await chrome.storage.session.set({ [launcherKey(job.tabId)]: {
@@ -370,7 +384,6 @@ async function runLauncherJob(job, attachments) {
           // Everything went through, so the group replaces the launcher, as a
           // single send replaces it with its service. Keep one the user is
           // looking at or has navigated elsewhere.
-          const tab = await chrome.tabs.get(job.tabId);
           closeLauncher = !tab.active && isLauncherTab(tab);
         }
         if (!job.multiple && !result.ok) {
@@ -388,10 +401,14 @@ async function runLauncherJob(job, attachments) {
     if (closeLauncher) {
       await chrome.tabs.remove(job.tabId).catch((error) => console.error(`${LOG_PREFIX} Could not close the launcher:`, error));
     }
-    if (finished) void notifyResults(result.results, checkDestination, job.multiple ? job.tabId : null);
+    if (finished) {
+      void notifyResults(result.results, {
+        checkDestination, launcherClosed, launcherTabId: job.multiple && !launcherClosed ? job.tabId : null,
+      });
+    }
   } catch (error) {
     console.error(`${LOG_PREFIX} Launcher delivery:`, error);
-    if (activeLauncherJobs.get(job.tabId) === job.id) activeLauncherJobs.delete(job.tabId);
+    if (activeLauncherJobs.get(job.tabId) === job) activeLauncherJobs.delete(job.tabId);
     void notify('Delivery could not be confirmed', errorMessage(error));
   }
 }
@@ -440,7 +457,7 @@ async function startLauncherJob(message, sender, sendResponse) {
     } catch (error) {
       throw new Error(`Could not keep a recovery draft. Nothing was sent. ${errorMessage(error)}`);
     }
-    activeLauncherJobs.set(tab.id, job.id);
+    activeLauncherJobs.set(tab.id, job);
     launcherAttachments.set(tab.id, { jobId: job.id, files: attachments });
     return true;
   });
@@ -535,7 +552,14 @@ chrome.notifications?.onClicked?.addListener((notificationId) => {
 });
 
 chrome.tabs.onRemoved?.addListener((tabId) => {
-  activeLauncherJobs.delete(tabId);
+  const running = activeLauncherJobs.get(tabId);
+  // Closing the launcher cancels a single send, whose destination is this tab.
+  // A multiple send has already moved the user to its group, where the old
+  // launcher is a leftover tab, so it finishes there. Close a destination's
+  // tab to stop that service.
+  if (running?.multiple) running.launcherClosed = true;
+  else activeLauncherJobs.delete(tabId);
+  void clearLauncherNotification(tabId);
   launcherAttachments.delete(tabId);
   runSerially(launcherRecordQueue, tabId, () => chrome.storage.session.remove(launcherKey(tabId)))
     .catch(console.error);
