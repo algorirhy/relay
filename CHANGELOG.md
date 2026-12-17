@@ -23,6 +23,7 @@
 - Remember Multiple services and the selected services for the next new tab.
 - Add **Select all** / **Clear all** in multiple mode.
 - Open multi-service destinations in launcher order inside a `Relay Group` tab group named with the send time. Retries after a result that needs attention join the same group.
+- Switch to the first tab of a multi-service send, and close the launcher once every service confirms delivery. A launcher with results that need attention stays open in the background, and its notification brings it back.
 - Add an options page to reorder and hide services. `Alt / Option + number` follows the visible order, and a shorter row stays centered above the composer.
 - Add **Ask with Relay** to the selected-text menu. It opens a launcher with the text filled in and does not send until you press Enter.
 

@@ -45,6 +45,8 @@ function createHarness(initialTabs, {
     updated: [],
     submitted: [],
     notifications: [],
+    removed: [],
+    focusedWindows: [],
     shortcuts: [],
     menus: [],
   };
@@ -58,9 +60,16 @@ function createHarness(initialTabs, {
   let actionClickListener;
   let commandListener;
   let tabRemovedListener;
+  let notificationClickListener;
   let nextTabId = 100;
+  // Mirrors Chrome: activating a tab deactivates the others in its window.
+  function activate(tab) {
+    for (const other of tabs) if (other.windowId === tab.windowId) other.active = false;
+    tab.active = true;
+  }
 
   const session = JSON.parse(JSON.stringify(initialSession));
+  let completedLauncher = null;
   const chrome = {
     storage: { session: {
       async get(key) {
@@ -68,7 +77,13 @@ function createHarness(initialTabs, {
         await afterStorageRead(key);
         return { [key]: snapshot };
       },
-      async set(values) { if (storageFails) throw new Error('Session storage unavailable'); Object.assign(session, JSON.parse(JSON.stringify(values))); },
+      async set(values) {
+        if (storageFails) throw new Error('Session storage unavailable');
+        Object.assign(session, JSON.parse(JSON.stringify(values)));
+        // A fully successful multiple job closes its launcher, which removes
+        // this record, so keep the last completed one for the test to read.
+        if (session['launcher:1']?.state === 'complete') completedLauncher = session['launcher:1'];
+      },
       async remove(key) { delete session[key]; },
     } },
     tabGroups: {
@@ -98,10 +113,15 @@ function createHarness(initialTabs, {
       onCommand: { addListener(listener) { commandListener = listener; } },
     },
     notifications: {
-      async create(options) {
-        records.notifications.push(options);
-        return 'notification-id';
+      async create(id, options) {
+        records.notifications.push({ id, ...options });
+        return id || 'notification-id';
       },
+      async clear() { return true; },
+      onClicked: { addListener(listener) { notificationClickListener = listener; } },
+    },
+    windows: {
+      async update(windowId, properties) { records.focusedWindows.push({ windowId, ...properties }); },
     },
     tabs: {
       onRemoved: { addListener(listener) { tabRemovedListener = listener; } },
@@ -120,7 +140,9 @@ function createHarness(initialTabs, {
       },
       async update(tabId, updateInfo) {
         const tab = tabs.find((candidate) => candidate.id === tabId);
-        Object.assign(tab, updateInfo, { status: 'complete' });
+        const { active, ...rest } = updateInfo;
+        Object.assign(tab, rest, { status: 'complete' });
+        if (active) activate(tab);
         records.updated.push({ tabId, ...updateInfo });
         if (updateInfo.url) afterNavigate(tab);
         return { ...tab };
@@ -135,9 +157,17 @@ function createHarness(initialTabs, {
           url: createInfo.url,
         };
         tabs.push(tab);
+        if (createInfo.active !== false) activate(tab);
         records.created.push({ ...createInfo, id: tab.id });
         afterNavigate(tab);
         return { ...tab };
+      },
+      async remove(tabId) {
+        const index = tabs.findIndex((candidate) => candidate.id === tabId);
+        if (index < 0) throw new Error('Tab closed');
+        tabs.splice(index, 1);
+        records.removed.push(tabId);
+        tabRemovedListener?.(tabId);
       },
       async get(tabId) {
         const tab = tabs.find((candidate) => candidate.id === tabId);
@@ -205,14 +235,21 @@ function createHarness(initialTabs, {
   async function waitForLauncher() {
     for (let index = 0; index < 40; index += 1) {
       await new Promise(setImmediate);
-      if (session['launcher:1']?.state === 'complete') return session['launcher:1'];
+      if (completedLauncher) {
+        const job = completedLauncher;
+        completedLauncher = null;
+        // Let the launcher close, if it will, before the test inspects tabs.
+        for (let settle = 0; settle < 5; settle += 1) await new Promise(setImmediate);
+        return job;
+      }
     }
     assert.fail('Launcher delivery did not finish');
   }
-  return { records, request, waitForLauncher, session, groups, tabs, runtimeMessageListener, actionClickListener, commandListener, tabRemovedListener, installedListener, menuClickListener };
+  return { records, request, waitForLauncher, session, groups, tabs, notificationClick: (id) => notificationClickListener(id), runtimeMessageListener, actionClickListener, commandListener, tabRemovedListener, installedListener, menuClickListener };
 }
 
-const launcherTab = {id: 1, windowId: 1, index: 0, url: 'chrome-extension://test/newtab.html'};
+// The user presses Enter in the launcher, so it starts as the active tab.
+const launcherTab = {id: 1, windowId: 1, index: 0, active: true, url: 'chrome-extension://test/newtab.html'};
 
 test('toolbar action opens Relay in the current window without changing the current tab', async () => {
   const h = createHarness([launcherTab]);
@@ -252,7 +289,7 @@ test('multi-service delivery leaves existing chats alone and creates fresh desti
   assert.equal(job.result.ok, true);
   assert.deepEqual(h.records.updated, []);
   assert.deepEqual(h.records.created.map(({ url, windowId, active }) => ({ url, windowId, active })), [
-    { url: 'https://chatgpt.com/', windowId: 1, active: false },
+    { url: 'https://chatgpt.com/', windowId: 1, active: true },
     { url: 'https://claude.ai/new', windowId: 1, active: false },
   ]);
   assert.equal(h.records.notifications.length, 0);
@@ -395,7 +432,8 @@ test('multiple services opens encoded Google search independently of AI delivery
   assert.equal(job.result.ok,true);
   const search=h.records.created.find(tab=>new URL(tab.url).hostname==='www.google.com');
   assert.equal(new URL(search.url).searchParams.get('q'),prompt);
-  assert.equal(search.active,false);
+  assert.equal(search.active,true,'The first destination in launcher order becomes active');
+  assert.equal(h.records.created.filter(tab=>tab.active).length,1);
   assert.equal(job.result.results.find(item=>item.siteId==='google').method,'search');
   assert.equal(h.records.submitted.length,1,'Google must not receive an AI submit message');
   assert.equal(h.records.updated.some(item=>item.tabId===1),false);
@@ -682,6 +720,47 @@ test('multi-service delivery opens tabs in launcher order inside one expanded Re
   assert.equal(group.collapsed, false);
 });
 
+test('a fully successful multiple send moves to the group and closes the launcher', async () => {
+  const h = createHarness([launcherTab]);
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  const job = await h.waitForLauncher();
+  assert.equal(job.result.ok, true);
+  const [first, second] = h.records.created;
+  assert.deepEqual([first.active, second.active], [true, false]);
+  assert.deepEqual(h.records.removed, [1]);
+  assert.equal(h.session['launcher:1'], undefined);
+  assert.equal(h.records.notifications.length, 0);
+});
+
+test('a multiple send that needs attention keeps the launcher, and its notification returns to it', async () => {
+  const h = createHarness([launcherTab], { stopSubmitFor: ['claude'] });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  const job = await h.waitForLauncher();
+  assert.equal(job.result.ok, false);
+  assert.deepEqual(h.records.removed, []);
+  assert.equal(h.tabs.find(({ id }) => id === 1).active, false, 'The user is already in the group');
+  await new Promise(setImmediate);
+  const [notification] = h.records.notifications;
+  assert.equal(notification.id, 'relay-launcher:1');
+  assert.match(notification.message, /Stopped before submitting: Claude\. Click to return to Relay\./);
+  h.notificationClick('relay-launcher:1');
+  for (let index = 0; index < 5; index += 1) await new Promise(setImmediate);
+  assert.equal(h.tabs.find(({ id }) => id === 1).active, true);
+  assert.deepEqual(h.records.focusedWindows, [{ windowId: 1, focused: true }]);
+});
+
+test('a multiple send does not move a user who already left the launcher, and keeps a launcher they returned to', async () => {
+  const away = createHarness([{ ...launcherTab, active: false }]);
+  await away.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  await away.waitForLauncher();
+  assert.deepEqual(away.records.created.map(({ active }) => active), [false, false]);
+
+  const back = createHarness([launcherTab], { afterSubmit() { back.tabs.find(({ id }) => id === 1).active = true; } });
+  await back.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  assert.equal((await back.waitForLauncher()).result.ok, true);
+  assert.deepEqual(back.records.removed, []);
+});
+
 test('a single-service send stays in the launcher tab without a group', async () => {
   const h = createHarness([launcherTab]);
   await h.request({ action: 'launch-prompt', prompt: 'one', siteIds: ['claude'] });
@@ -706,7 +785,8 @@ test('a retry after a result that needs attention joins the earlier group until 
 });
 
 test('a new question after a successful send starts a new group', async () => {
-  const h = createHarness([launcherTab]);
+  // The user returns to the launcher during delivery, so it stays open.
+  const h = createHarness([launcherTab], { afterSubmit() { h.tabs.find(({ id }) => id === 1).active = true; } });
   await h.request({ action: 'launch-prompt', prompt: 'first', siteIds: ['chatgpt', 'claude'], multiple: true });
   const first = await h.waitForLauncher();
   await h.request({ action: 'launch-prompt', prompt: 'second', siteIds: ['chatgpt', 'claude'], multiple: true });

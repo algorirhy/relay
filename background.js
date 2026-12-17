@@ -18,10 +18,10 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function notify(title, message) {
+async function notify(title, message, notificationId = '') {
   if (!chrome.notifications?.create) return;
   try {
-    await chrome.notifications.create({ type: 'basic', iconUrl: 'icons/relay-128.png', title, message, priority: 1 });
+    await chrome.notifications.create(notificationId, { type: 'basic', iconUrl: 'icons/relay-128.png', title, message, priority: 1 });
   } catch (error) {
     console.error(`${LOG_PREFIX} Failed to show a notification:`, error);
   }
@@ -78,10 +78,10 @@ async function waitForContentScript(tabId, siteId, timeoutMs = 15000) {
   throw new Error('The page loaded, but its automation script did not become ready.');
 }
 
-async function createBackgroundTab(url, preferredWindowId) {
+async function createTab(url, preferredWindowId, active = false) {
   const createOptions = {
     url,
-    active: false,
+    active,
   };
 
   if (Number.isInteger(preferredWindowId)) {
@@ -121,11 +121,20 @@ async function addToRelayGroup(job, tab) {
   }
 }
 
+// Moving the user into the group is only right while they are still looking
+// at the launcher that started it; never pull them back from elsewhere.
+async function launcherIsActive(job) {
+  const launcher = await chrome.tabs.get(job.tabId).catch(() => null);
+  return Boolean(launcher?.active) && isLauncherTab(launcher);
+}
+
 // Destinations prepare concurrently, but each opens its tab only after the one
 // before it, so the group follows the launcher order. A destination that fails
 // before opening a tab releases its turn when its delivery settles.
+// The first tab that opens becomes active so the user lands in the group.
 function orderedTabOpeners(job) {
   let previous = Promise.resolve();
+  let focusPending = true;
   return job.result.results.map(() => {
     const turn = previous;
     let release;
@@ -135,7 +144,9 @@ function orderedTabOpeners(job) {
       async open(url) {
         await turn;
         try {
-          const tab = await createBackgroundTab(url, job.windowId);
+          const focus = focusPending && await launcherIsActive(job);
+          focusPending = false;
+          const tab = await createTab(url, job.windowId, focus);
           await addToRelayGroup(job, tab);
           return tab;
         } finally {
@@ -182,7 +193,11 @@ function runSerially(queue, key, task) {
   });
 }
 
-async function notifyResults(results, checkDestination) {
+// A multiple job that needs attention keeps its launcher in the background;
+// clicking the notification brings that launcher back.
+const launcherNotificationId = (tabId) => `relay-launcher:${tabId}`;
+
+async function notifyResults(results, checkDestination, launcherTabId = null) {
   const failures = results.filter((result) => result.status !== 'confirmed');
   if (!failures.length) return;
 
@@ -193,8 +208,9 @@ async function notifyResults(results, checkDestination) {
     stopped.length && `Stopped before submitting: ${stopped.map(({ name }) => name).join(', ')}.`,
     unconfirmed.length && `Check delivery: ${unconfirmed.map(({ name }) => name).join(', ')}.`,
     checkDestination && 'Your request is still in Relay. Use Back to recover it.',
+    Number.isInteger(launcherTabId) && 'Click to return to Relay.',
   ].filter(Boolean).join(' ');
-  await notify(title, message);
+  await notify(title, message, Number.isInteger(launcherTabId) ? launcherNotificationId(launcherTabId) : '');
 }
 
 function sendToDocument(tabId, message, timeoutMs) {
@@ -334,6 +350,7 @@ async function runLauncherJob(job, attachments) {
     const result = { ...job.result, ok: job.result.results.every(({ status }) => status === 'confirmed') };
     let checkDestination = false;
     let finished = false;
+    let closeLauncher = false;
     await runSerially(launcherRecordQueue, job.tabId, async () => {
       if (activeLauncherJobs.get(job.tabId) !== job.id) return;
       try {
@@ -349,6 +366,13 @@ async function runLauncherJob(job, attachments) {
           files: result.ok ? [] : job.files,
         } });
         if (result.ok) launcherAttachments.delete(job.tabId);
+        if (job.multiple && result.ok) {
+          // Everything went through, so the group replaces the launcher, as a
+          // single send replaces it with its service. Keep one the user is
+          // looking at or has navigated elsewhere.
+          const tab = await chrome.tabs.get(job.tabId);
+          closeLauncher = !tab.active && isLauncherTab(tab);
+        }
         if (!job.multiple && !result.ok) {
           const tab = await chrome.tabs.get(job.tabId);
           if (result.results[0].status === 'stopped' && !result.results[0].preserveDestination &&
@@ -361,7 +385,10 @@ async function runLauncherJob(job, attachments) {
         activeLauncherJobs.delete(job.tabId);
       }
     });
-    if (finished) void notifyResults(result.results, checkDestination);
+    if (closeLauncher) {
+      await chrome.tabs.remove(job.tabId).catch((error) => console.error(`${LOG_PREFIX} Could not close the launcher:`, error));
+    }
+    if (finished) void notifyResults(result.results, checkDestination, job.multiple ? job.tabId : null);
   } catch (error) {
     console.error(`${LOG_PREFIX} Launcher delivery:`, error);
     if (activeLauncherJobs.get(job.tabId) === job.id) activeLauncherJobs.delete(job.tabId);
@@ -493,6 +520,18 @@ async function askWithRelay(text, tab) {
 chrome.action.onClicked.addListener((tab) => {
   chrome.tabs.create({ windowId: tab.windowId, url: chrome.runtime.getURL('newtab.html') })
     .catch((error) => console.error(`${LOG_PREFIX} Could not open Relay:`, error));
+});
+
+chrome.notifications?.onClicked?.addListener((notificationId) => {
+  const match = /^relay-launcher:(\d+)$/.exec(notificationId);
+  if (!match) return;
+  void chrome.notifications.clear(notificationId).catch(() => {});
+  void (async () => {
+    const tab = await chrome.tabs.get(Number(match[1]));
+    if (!isLauncherTab(tab)) return;
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+  })().catch((error) => console.error(`${LOG_PREFIX} Could not return to Relay:`, error));
 });
 
 chrome.tabs.onRemoved?.addListener((tabId) => {
