@@ -33,7 +33,7 @@
 - Delete the current conversation with `⌘⇧Backspace` on Mac or `Ctrl+Shift+Backspace` on Windows and Linux. ChatGPT and Grok use their native shortcut. Relay opens the current conversation's delete action on Claude, Gemini, DeepSeek, Doubao, and saved Google AI Mode threads. Confirm in the site dialog when one appears.
 - Focus the input when Chrome returns focus to the page after Esc, or when Alt / Option + 1–7 selects a service.
 - Add configurable shortcuts to open Relay or focus a fresh Relay tab. Show the assigned focus shortcut in the launcher.
-- Handle the new-chat shortcut only through Chrome's extension command, so rebinding or clearing it in `chrome://extensions/shortcuts` takes effect.
+- Handle the new-chat shortcut only through Chrome's extension command, so rebinding or clearing it in `chrome://extensions/shortcuts` takes effect. The options page lists the assigned shortcuts, marks unassigned ones as **Not set**, and opens Chrome's shortcut editor.
 
 ## 2.0.0 — 2026-11-14
 

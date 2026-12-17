@@ -5,7 +5,6 @@
   const resetButton = document.getElementById('reset-layout');
   const saveStatus = document.getElementById('save-status');
   const { storageKey } = RelayLayout;
-  const altKey = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || '') ? 'Option' : 'Alt';
   let layout = load();
   let dragged = null;
 
@@ -60,7 +59,7 @@
     name.textContent = service.name;
     const shortcutLabel = document.createElement('span');
     shortcutLabel.className = 'service-shortcut';
-    shortcutLabel.textContent = hidden ? 'Hidden' : `${altKey}+${shortcut}`;
+    shortcutLabel.textContent = hidden ? 'Hidden' : RelayLayout.shortcutLabel(shortcut);
 
     const up = control('↑', 'move-button', () => save(RelayLayout.move(layout, service.id, index - 1), { id: service.id, part: 'up' }));
     up.disabled = index === 0;
@@ -137,6 +136,33 @@
     target?.focus();
   }
 
+  // Chrome owns command shortcuts. Show what is assigned so an unassigned
+  // one (for example a key Chrome kept for itself) is visible and fixable.
+  const commandList = document.getElementById('command-list');
+
+  async function renderCommands() {
+    let commands = [];
+    try { commands = await chrome.commands.getAll(); } catch { /* Leave the list empty. */ }
+    commandList.replaceChildren(...commands.map(({ name, description, shortcut }) => {
+      const item = document.createElement('li');
+      item.className = 'command-row';
+      const label = document.createElement('span');
+      // The toolbar action's command has no description of its own.
+      label.textContent = description || (name === '_execute_action' ? 'Open a new Relay tab' : name);
+      const key = document.createElement('kbd');
+      key.textContent = shortcut || 'Not set';
+      key.dataset.unset = String(!shortcut);
+      item.append(label, key);
+      return item;
+    }));
+  }
+
+  document.getElementById('edit-shortcuts').addEventListener('click', () => {
+    void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+  });
+  // Coming back from Chrome's shortcut page shows the new assignment.
+  window.addEventListener('focus', () => { void renderCommands(); });
+
   resetButton.addEventListener('click', () => {
     try { localStorage.removeItem(storageKey); } catch { /* Nothing saved to remove. */ }
     layout = RelayLayout.parse(null);
@@ -150,4 +176,5 @@
   });
 
   render();
+  void renderCommands();
 })();

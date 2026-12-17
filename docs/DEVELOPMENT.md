@@ -7,7 +7,7 @@ Relay is a Chrome Manifest V3 extension written in plain JavaScript, HTML, and C
 | `manifest.json` | New-tab override, toolbar action, permissions, keyboard commands, and script registration. |
 | `newtab.html`, `newtab.js`, `styles.css`, `theme.css` | Composer, file picker, service selection, shortcuts, results, and draft recovery. |
 | `layout.js` | Service order and visibility shared by the launcher and options page. |
-| `options.html`, `options.js`, `options.css` | Reorder and hide launcher services. |
+| `options.html`, `options.js`, `options.css` | Reorder and hide launcher services, and show the command shortcuts Chrome assigned. |
 | `sites.js` | Service order, supported hosts, new-chat URLs, and selectors for chat controls and delete menus. Google uses a separate AI Mode route for requests with files. |
 | `attachments.js` | Shared limits, metadata, payload validation, decoding, and file input matching. |
 | `drafts.js` | Reads editor text across worlds, protects existing website drafts, and tracks text inserted by the current job. |
@@ -39,7 +39,7 @@ The launcher, worker, and provider adapters own their respective transitions. Dr
 | Page bridge | Pair isolated-world and main-world request and result by origin, action and request ID. | Check the URL and dispatch deadline before sending. A lost bridge response is unconfirmed. |
 | Gemini upload | `page-main.js`: find input → open upload menu if needed → use a compatible input or the shared multi-file input. | Gemini validates the files in its own uploader. The generic adapter handles submission. |
 | Doubao delivery | Use the main-world uploader and editor. Wait for attachment previews and a stable Send button, then click once. | Use the same draft ownership and matching-message checks, the same ProseMirror text reader (`RelayDrafts.readEditorText`) and the same attachment timeouts as the generic adapter. |
-| Provider navigation | `background.js` forwards Chrome's `new-chat` command to `content.js`. Relay adapts conversation search for Gemini and Google AI Mode. | New chat runs only from the extension command so rebinding in `chrome://extensions/shortcuts` takes effect. Allow native search shortcuts to reach the site. For AI Mode, open the sidebar if needed and verify the URL before clicking **Search threads**. |
+| Provider navigation | `background.js` forwards Chrome's `new-chat` command to `content.js`. Relay adapts conversation search for Gemini and Google AI Mode. | New chat runs only from the extension command so rebinding in `chrome://extensions/shortcuts` takes effect. Chrome leaves a suggested key unassigned when it conflicts, so the options page shows each command's key or **Not set**. Allow native search shortcuts to reach the site. For AI Mode, open the sidebar if needed and verify the URL before clicking **Search threads**. |
 | Chat deletion | `content.js` handles the shortcut on a conversation page. Provider settings in `sites.js` identify the current menu and delete item. | ChatGPT and Grok handle their shortcuts natively. Relay matches the current URL or saved thread ID and stops if the page changes or another input interrupts the flow. The site handles any confirmation dialog. |
 
 Chrome can expose a genuine overridden new tab as `chrome://newtab/` in `tabs.get`. The worker accepts that alias for the source tab and authenticates the sender against the extension document URL. The service catalog and attachment validators are stateless.

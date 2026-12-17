@@ -63,7 +63,7 @@ With files attached, Google uses Google AI Mode and requires a question. Without
 - **Delete.** ChatGPT and Grok handle it natively. On the other services and saved Google AI Mode threads, Relay selects **Delete** from the current conversation's menu. Confirm on the site if it asks.
 - **Search.** Relay opens chat search in Gemini and Google AI Mode; the other services handle the shortcut themselves. On Windows and Linux, Chrome also uses `Ctrl+K` for address-bar search, so the page must have focus.
 
-Change shortcuts at `chrome://extensions/shortcuts`, for example if `Ctrl+Shift+O` opens Chrome's Bookmark Manager.
+Relay's options list the shortcuts Chrome assigned and mark any that are **Not set**, which happens when Chrome or another extension already uses the keys. Click **Change shortcuts** there, or open `chrome://extensions/shortcuts`, to set them, for example if `Ctrl+Shift+O` opens Chrome's Bookmark Manager.
 
 ## Delivery and recovery
 

@@ -63,7 +63,7 @@ Relay 是一款开源 Chrome 扩展。你可以在新标签页搜索 Google，�
 - **删除。** ChatGPT 和 Grok 使用网站自带的快捷键。其他服务以及 Google AI Mode 中已保存的对话，由 Relay 从当前对话的菜单中选择「删除」。网站弹出确认框时，请在站内确认。
 - **搜索。** Relay 会打开 Gemini 和 Google AI Mode 的对话搜索，其他服务使用网站自带的快捷键。Windows 和 Linux 上，Chrome 也用 `Ctrl+K` 搜索地址栏，按键时焦点需要在网页里。
 
-可在 `chrome://extensions/shortcuts` 修改快捷键，例如 `Ctrl+Shift+O` 打开的是 Chrome 书签管理器时。
+Relay 的选项页会列出 Chrome 实际分配的快捷键；如果按键已被 Chrome 或其他扩展占用，会标为 **Not set**。点那里的 **Change shortcuts**，或打开 `chrome://extensions/shortcuts` 即可设置，例如 `Ctrl+Shift+O` 打开的是 Chrome 书签管理器时。
 
 ## 发送结果与恢复
 

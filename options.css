@@ -21,3 +21,8 @@
 .options-footer { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
 .secondary-action { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; }
 .save-status { margin: 0; color: var(--muted); font-size: 12px; }
+.command-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.command-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 13px; }
+.command-row:first-child { border-top: 0; }
+.command-row kbd { color: var(--text); font-family: inherit; white-space: nowrap; }
+.command-row kbd[data-unset="true"] { color: var(--error); }

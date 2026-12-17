@@ -40,6 +40,11 @@
     return { ...layout, order };
   }
 
+  // Alt is labeled Option on a Mac. The shortcut itself is Alt+number everywhere.
+  function shortcutLabel(position, platform = globalThis.navigator?.platform || '') {
+    return `${/mac/i.test(platform) ? 'Option' : 'Alt'}+${position}`;
+  }
+
   function setHidden(layout, id, hide) {
     const hidden = layout.hidden.filter((candidate) => candidate !== id);
     if (hide) hidden.push(id);
@@ -47,5 +52,5 @@
     return { ...layout, hidden };
   }
 
-  globalThis.RelayLayout = Object.freeze({ storageKey, parse, serialize, entries, visibleServices, move, setHidden });
+  globalThis.RelayLayout = Object.freeze({ storageKey, parse, serialize, entries, visibleServices, move, setHidden, shortcutLabel });
 })();
