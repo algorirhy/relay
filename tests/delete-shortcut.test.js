@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const sources = ['sites.js', 'content.js'].map((file) => new vm.Script(
+const sources = ['sites.js', 'drafts.js', 'content.js'].map((file) => new vm.Script(
   fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), { filename: file },
 ));
 

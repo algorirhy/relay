@@ -410,7 +410,7 @@ test('multiple mode and its services are remembered for the next new tab', async
   assert.equal(next.elements['multiple-mode'].checked,true);
   assert.deepEqual(next.grid.children.filter(button=>button.attributes['aria-pressed']==='true').map(button=>button.dataset.service),['chatgpt','claude','gemini','grok','deepseek']);
   next.toggle(false);
-  const single=await createHarness({storage:Object.fromEntries(next.records.stored)});
+  const single=await createHarness({storage:{...storage,...Object.fromEntries(next.records.stored)}});
   assert.equal(single.elements['multiple-mode'].checked,false);
   single.toggle(true);
   assert.equal(single.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,5);
@@ -446,9 +446,12 @@ test('select all toggles every service and is saved', async () => {
 
 test('a job-restored selection is not saved as a preference', async () => {
   const job={id:'saved',state:'complete',prompt:'Recovered',siteIds:['claude'],multiple:true,result:{ok:false,results:[{siteId:'claude',name:'Claude',status:'stopped',error:'Signed out'}]}};
-  const h=await createHarness({initialJob:job});
+  const h=await createHarness({initialJob:job,storage:{'launcher:multiple':'true','launcher:services':'["chatgpt","claude","grok"]'}});
   assert.equal(h.elements['multiple-mode'].checked,true);
   assert.deepEqual(h.records.stored,[]);
+  // Switching modes saves the mode only, never the narrowed retry selection.
+  h.toggle(false); h.toggle(true);
+  assert.deepEqual(h.records.stored,[['launcher:multiple','false'],['launcher:multiple','true']]);
 });
 
 test('multiple mode submits only selected services and disables empty selections', async () => {

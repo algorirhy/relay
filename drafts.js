@@ -58,6 +58,31 @@
     }).length;
   }
 
+  // Read a composer's text as the user typed it, in either extension world.
+  function readEditorText(element) {
+    if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) {
+      return element.value;
+    }
+    const paragraphs = [...element.childNodes];
+    if (element.matches('.ProseMirror') && paragraphs.length &&
+        paragraphs.every((node) => node.nodeName === 'P')) {
+      // Plain multiline ProseMirror drafts use paragraphs. Chromium's innerText adds
+      // extra paragraph spacing, so serialize the draft's actual line breaks.
+      const readInline = (node) => {
+        if (node.nodeType === 3) return node.textContent;
+        if (node.nodeName === 'BR') {
+          return node.classList.contains('ProseMirror-trailingBreak') ? '' : '\n';
+        }
+        return [...node.childNodes].map(readInline).join('');
+      };
+      return paragraphs.map((paragraph) => (
+        paragraph.childNodes.length === 1 && paragraph.firstChild.nodeName === 'BR'
+          ? '' : readInline(paragraph)
+      )).join('\n');
+    }
+    return element.innerText || element.textContent || '';
+  }
+
   function requireEmptyText(editor, readText) {
     if (readText(editor).trim()) {
       const error = new Error('The destination already contains another draft. Check it before retrying.');
@@ -124,6 +149,6 @@
   }
 
   globalThis.RelayDrafts = Object.freeze({
-    requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessageCount, trackInserted, withCleanup,
+    readEditorText, requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessageCount, trackInserted, withCleanup,
   });
 })();

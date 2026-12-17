@@ -6,6 +6,8 @@
   const INSTALL_FLAG = '__relayPageMainInstalled';
   const REQUEST_SOURCE = 'relay-extension';
   const RESPONSE_SOURCE = 'relay-page';
+  // Matches content.js: uploads may take this long to appear, enable Send and confirm.
+  const ATTACHMENT_TIMEOUT_MS = 120000;
 
   if (window[INSTALL_FLAG]) return;
   Object.defineProperty(window, INSTALL_FLAG, { value: true });
@@ -246,11 +248,8 @@
     return editor.closest('#input-engine-container') || editor.parentElement;
   }
 
-  function readDoubaoPrompt(editor) {
-    return editor instanceof HTMLTextAreaElement
-      ? editor.value
-      : (editor.innerText || editor.textContent || '');
-  }
+  // Doubao's rich composer is ProseMirror, whose innerText doubles line breaks.
+  const readDoubaoPrompt = RelayDrafts.readEditorText;
 
   function doubaoUploadIsBusy(root) {
     if (!root) return false;
@@ -268,7 +267,7 @@
   }
 
   async function waitForDoubaoEditor(url, files = []) {
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 20000);
     while (Date.now() < deadline) {
       requireDestination(url);
       const editor = findDoubaoComposer()?.editor;
@@ -283,7 +282,7 @@
   }
 
   async function waitForDoubaoSend(url, editor, draft, files) {
-    const deadline = Date.now() + (files.length ? 30000 : 20000);
+    const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 20000);
     let stableButton;
     let stableSince;
     while (Date.now() < deadline) {
@@ -397,7 +396,7 @@
       const before = RelayDrafts.matchingMessageCount(prompt, files);
       delivery.submitted = true;
       send.click();
-      const deadline = Date.now() + 15000;
+      const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 15000);
       while (Date.now() < deadline) {
         if (currentSiteId() === 'doubao' && RelayDrafts.matchingMessageCount(prompt, files) > before) {
           return { method: 'button' };

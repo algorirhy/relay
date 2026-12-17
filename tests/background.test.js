@@ -36,6 +36,7 @@ function createHarness(initialTabs, {
   afterPing = () => {},
   afterNavigate = () => {},
   afterStorageRead = () => {},
+  afterQuery = () => {},
   now = Date.now,
   groupFails = false,
 } = {}) {
@@ -137,6 +138,7 @@ function createHarness(initialTabs, {
         return id;
       },
       async query(queryInfo) {
+        await afterQuery(queryInfo);
         if (!queryInfo.url) return [];
         const patterns = Array.isArray(queryInfo.url) ? queryInfo.url : [queryInfo.url];
         return tabs.filter((tab) => patterns.some((pattern) => matchesPattern(tab.url, pattern)));
@@ -803,6 +805,50 @@ test('closing the launcher during a multiple send finishes delivery and still re
   const [notification] = h.records.notifications;
   assert.equal(notification.id, '');
   assert.match(notification.message, /^Stopped before submitting: Claude\. Relay was closed, so the request was not kept\.$/);
+});
+
+test('Gemini still sends when the launcher closes while it looks up the Google account', async () => {
+  const h = createHarness([launcherTab], {
+    afterQuery() {
+      const index = h.tabs.findIndex(({ id }) => id === 1);
+      if (index < 0) return;
+      h.tabs.splice(index, 1);
+      h.tabRemovedListener(1);
+    },
+  });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['gemini', 'claude'], multiple: true });
+  for (let index = 0; index < 60 && h.records.submitted.length < 2; index += 1) await new Promise(setImmediate);
+  assert.deepEqual(h.records.created.map(({ url }) => new URL(url).hostname), ['gemini.google.com', 'claude.ai']);
+  assert.equal(h.records.submitted.length, 2);
+});
+
+test('Open shows a destination that moved to a sign-in page or is still loading', async () => {
+  const h = createHarness([launcherTab], {
+    stopSubmitFor: ['chatgpt', 'claude'],
+    afterSubmit(tab) {
+      if (tab.url.startsWith('https://chatgpt.com/')) tab.url = 'https://auth.openai.com/log-in';
+      else tab.pendingUrl = 'https://claude.ai/login';
+    },
+  });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  const job = await h.waitForLauncher();
+  for (const siteId of ['chatgpt', 'claude']) {
+    assert.equal((await h.request({ action: 'open-delivery-tab', jobId: job.id, siteId })).ok, true, siteId);
+  }
+  const claudeTab = job.result.results.find(({ siteId }) => siteId === 'claude').tabId;
+  assert.equal(h.tabs.find(({ id }) => id === claudeTab).active, true);
+  assert.equal((await h.request({ action: 'open-delivery-tab', jobId: 'other', siteId: 'claude' })).ok, false);
+});
+
+test('starting another job clears the launcher\'s earlier failure notification, in either mode', async () => {
+  const h = createHarness([launcherTab], { stopSubmitFor: ['claude'] });
+  await h.request({ action: 'launch-prompt', prompt: 'compare', siteIds: ['chatgpt', 'claude'], multiple: true });
+  await h.waitForLauncher();
+  h.tabs.find(({ id }) => id === 1).active = true;
+  await h.request({ action: 'launch-prompt', prompt: 'one', siteIds: ['chatgpt'] });
+  await h.waitForLauncher();
+  assert.deepEqual(h.records.notificationEvents.filter(([action]) => action === 'clear').length, 2);
+  assert.equal(h.records.notificationEvents.at(-1)[0], 'clear');
 });
 
 test('the first destination that opens becomes active when an earlier one fails to open', async () => {

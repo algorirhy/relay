@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const sources = ['sites.js', 'content.js'].map((file) => new vm.Script(
+const sources = ['sites.js', 'drafts.js', 'content.js'].map((file) => new vm.Script(
   fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), { filename: file },
 ));
 
@@ -64,7 +64,7 @@ function createPage({
     for (const listener of listeners) listener(event);
     return event;
   }
-  return { clicks, keydown };
+  return { clicks, keydown, window };
 }
 
 test('AI Mode opens thread search directly when the sidebar is visible', () => {
@@ -109,4 +109,15 @@ test('ordinary Google and providers with native chat search keep their own key e
     assert.equal(page.keydown().defaultPrevented, false, url);
     assert.deepEqual(page.clicks, []);
   }
+});
+
+test('the new-chat chord leaves composing, extra-modifier and handled keydowns alone', () => {
+  const chat = 'https://claude.ai/chat/1';
+  const page = createPage({ url: chat });
+  for (const overrides of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { defaultPrevented: true }]) {
+    page.keydown({ key: 'O', shiftKey: true, ...overrides });
+    assert.equal(page.window.location.href, chat, JSON.stringify(overrides));
+  }
+  assert.equal(page.keydown({ key: 'O', shiftKey: true }).defaultPrevented, true);
+  assert.equal(page.window.location.href, 'https://claude.ai/new');
 });

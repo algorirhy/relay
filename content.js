@@ -175,7 +175,9 @@
   }
 
   function handleNewChatShortcut(event) {
-    if (!currentSite() || !matchesShortcut(event, 'o', { shiftKey: true })) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        (IS_MAC ? event.ctrlKey : event.metaKey) ||
+        !currentSite() || !matchesShortcut(event, 'o', { shiftKey: true })) return;
     event.preventDefault();
     event.stopPropagation();
     handleNewChat();
@@ -386,29 +388,7 @@
     dispatchInputEvents(element, text);
   }
 
-  function readEditorText(element) {
-    if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) {
-      return element.value;
-    }
-    const paragraphs = [...element.childNodes];
-    if (element.matches('.ProseMirror') && paragraphs.length &&
-        paragraphs.every((node) => node.nodeName === 'P')) {
-      // Plain multiline ProseMirror drafts use paragraphs. Chromium's innerText adds
-      // extra paragraph spacing, so serialize the draft's actual line breaks.
-      const readInline = (node) => {
-        if (node.nodeType === 3) return node.textContent;
-        if (node.nodeName === 'BR') {
-          return node.classList.contains('ProseMirror-trailingBreak') ? '' : '\n';
-        }
-        return [...node.childNodes].map(readInline).join('');
-      };
-      return paragraphs.map((paragraph) => (
-        paragraph.childNodes.length === 1 && paragraph.firstChild.nodeName === 'BR'
-          ? '' : readInline(paragraph)
-      )).join('\n');
-    }
-    return element.innerText || element.textContent || '';
-  }
+  const { readEditorText } = RelayDrafts;
 
   async function fillPrompt(editor, prompt, url) {
     RelayDrafts.requireEmptyText(editor, readEditorText);
@@ -750,10 +730,12 @@
     if (site.id === 'doubao') {
       // A lost bridge response leaves the outcome unknown.
       delivery.submitted = true;
+      // Uploads get the whole delivery deadline, as on the other services.
+      const bridgeMs = attachments.length ? Math.max(0, expiresAt - Date.now()) : 90000;
       const result = await requestPageMainWorld(
         site.id, 'page-submit', {
-          url, prompt: normalizedPrompt, attachments, expiresAt: Math.min(expiresAt, Date.now() + 90000),
-        }, 90000,
+          url, prompt: normalizedPrompt, attachments, expiresAt: Math.min(expiresAt, Date.now() + bridgeMs),
+        }, bridgeMs,
       );
       return { ok: true, siteId: site.id, method: result.method, attachmentCount: attachments.length };
     }

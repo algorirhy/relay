@@ -76,7 +76,7 @@ Relay clicks Send at most once per service, keeps existing site drafts and attac
 | **Check delivery for …** | The message may have been sent. Check the conversation before retrying. |
 
 - **Single service.** If the destination page stays open, use the browser's **Back** button to recover your draft. After checking an unconfirmed send, choose **Retry anyway** to send again.
-- **Multiple services.** Pressing Enter again retries only services that stopped before submitting. Use **Open** to inspect a service's tab, and select it again to retry an unconfirmed send.
+- **Multiple services.** Pressing Enter again retries only services that stopped before submitting. Use **Open** to inspect a service's tab, even if it moved to a sign-in page or is still loading, and select it again to retry an unconfirmed send.
 
 If the background worker restarts, reselect or remove files marked **(add again)** before retrying.
 

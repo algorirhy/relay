@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const read = (file) => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8');
 
-function createHarness({ richText = true, confirm = true, replace = false, acceptsText = true, initialDraft = '', alteredDraft = '', disappear = false, navigateAt = Infinity, preview = false, sendAfterTyping = false } = {}) {
+function createHarness({ previewDelay = 0, proseMirror = false, richText = true, confirm = true, replace = false, acceptsText = true, initialDraft = '', alteredDraft = '', disappear = false, navigateAt = Infinity, preview = false, sendAfterTyping = false } = {}) {
   let clock = 1;
   let insertions = 0;
   let clicks = 0;
@@ -18,6 +18,7 @@ function createHarness({ richText = true, confirm = true, replace = false, accep
 
   class Element {
     isConnected = true;
+    get childNodes() { return []; }
     className = '';
     classList = { contains: () => false };
     getAttribute() { return null; }
@@ -46,22 +47,39 @@ function createHarness({ richText = true, confirm = true, replace = false, accep
     innerText = '';
   }
 
+  // Like Chromium, innerText separates ProseMirror paragraphs with a blank line.
+  class ProseMirrorEditor extends Element {
+    isContentEditable = true;
+    text = '';
+    get innerText() { return this.text.split('\n').join('\n\n'); }
+    set innerText(value) { this.text = value; }
+    get textContent() { return this.text.replaceAll('\n', ''); }
+    get childNodes() {
+      return this.text ? this.text.split('\n').map((line) => {
+        const text = { nodeType: 3, nodeName: '#text', textContent: line };
+        return { nodeName: 'P', childNodes: [text], firstChild: text };
+      }) : [];
+    }
+    matches(selector) { return selector === '.ProseMirror'; }
+  }
+
   const root = new Element();
   const upload = new Element();
   upload.accept = '';
   upload.multiple = true;
   let hasPreview = false;
+  let previewAt = Infinity;
   let uploads = 0;
   upload.dispatchEvent = (event) => {
     if (event.type === 'change') {
       uploads += 1;
-      hasPreview = preview;
+      previewAt = clock + previewDelay;
     }
   };
   root.querySelectorAll = (selector) => hasPreview && selector.includes('[data-file-name]') ? [
     { getAttribute: (name) => name === 'data-file-name' ? 'notes.txt' : null },
   ] : [];
-  let editor = richText ? new RichEditor() : new TextArea();
+  let editor = proseMirror ? new ProseMirrorEditor() : richText ? new RichEditor() : new TextArea();
   if (richText) editor.innerText = initialDraft;
   else editor.value = initialDraft;
   const button = new Element();
@@ -96,6 +114,8 @@ function createHarness({ richText = true, confirm = true, replace = false, accep
     // Long timers are bridge watchdogs; only advance the polling clock here.
     if (milliseconds < 1000) {
       clock += milliseconds;
+      // A slow upload shows its preview once, after previewDelay.
+      if (preview && clock >= previewAt) { hasPreview = true; previewAt = Infinity; }
       if (clock >= navigateAt) location.href = 'https://www.doubao.com/chat/another';
       queueMicrotask(callback);
     }
@@ -264,6 +284,13 @@ test('Doubao does not confirm a send merely because the editor disappears', asyn
 
 const note = { name: 'notes.txt', type: 'text/plain', dataUrl: 'data:text/plain;base64,YQ==' };
 
+test('Doubao verifies a multiline ProseMirror draft by its real line breaks', async () => {
+  const harness = createHarness({ proseMirror: true });
+  const response = await harness.submit('First line\nSecond line');
+  assert.equal(response.ok, true, response.error);
+  assert.equal(harness.clicks(), 1);
+});
+
 test('Doubao fills a text draft before looking for an enabled Send button', async () => {
   const harness = createHarness({ sendAfterTyping: true });
   const response = await harness.submit('Unlock Send');
@@ -285,6 +312,13 @@ test('Doubao submits a file-only draft once its uploaded file appears and confir
   assert.equal(response.ok, true);
   assert.equal(response.attachmentCount, 1);
   assert.equal(harness.uploads(), 1);
+  assert.equal(harness.clicks(), 1);
+});
+
+test('Doubao waits for a slow upload as long as the other services do', async () => {
+  const harness = createHarness({ preview: true, previewDelay: 60000 });
+  const response = await harness.submit('', [note]);
+  assert.equal(response.ok, true, response.error);
   assert.equal(harness.clicks(), 1);
 });
 

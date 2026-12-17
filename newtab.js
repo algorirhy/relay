@@ -542,7 +542,9 @@
   modeSwitch.addEventListener('change', () => {
     if (phase !== 'editing') return;
     multiple = modeSwitch.checked;
-    saveMultipleSelection();
+    // Save only the mode: a failed job may have narrowed the selection in
+    // memory, and that must not replace the user's saved services.
+    savePreference('launcher:multiple', String(multiple));
     editDraft();
   });
   selectAllButton.addEventListener('click', toggleAllServices);

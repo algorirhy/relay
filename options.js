@@ -102,7 +102,10 @@
       item.classList.toggle('drop-before', !after);
       item.classList.toggle('drop-after', after);
     });
-    item.addEventListener('dragleave', () => item.classList.remove('drop-before', 'drop-after'));
+    item.addEventListener('dragleave', (event) => {
+      // Moving onto the row's own icon or buttons is not leaving it.
+      if (!item.contains(event.relatedTarget)) item.classList.remove('drop-before', 'drop-after');
+    });
     item.addEventListener('drop', (event) => {
       if (!dragged || dragged === service.id) return;
       event.preventDefault();

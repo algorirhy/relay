@@ -177,8 +177,10 @@ function isLauncherTab(tab) {
 async function prepareNewChat(site, job, openTab) {
   // Preserve the Gemini account without navigating an existing conversation.
   const accountTab = job.multiple && site.preserveGoogleAccountPath ? await findFirstSiteTab(site, job.windowId) : null;
-  const current = await chrome.tabs.get(job.tabId);
-  if (!job.multiple && !isLauncherTab(current)) throw new Error('The launcher tab was changed before sending.');
+  // A multiple job outlives its launcher; only a single send replaces it.
+  if (!job.multiple && !isLauncherTab(await chrome.tabs.get(job.tabId))) {
+    throw new Error('The launcher tab was changed before sending.');
+  }
   const url = site.aiModeUrl || RelaySites.getNewChatUrl(site.id, accountTab?.url);
   const tab = await (job.multiple ? openTab(url) : chrome.tabs.update(job.tabId, { url }));
   return { tabId: tab?.id, url };
@@ -196,7 +198,8 @@ function runSerially(queue, key, task) {
 
 // A multiple job that needs attention keeps its launcher in the background;
 // clicking the notification brings that launcher back. Each launcher has one
-// such notification, cleared when a later result or closing replaces it.
+// such notification, cleared when the launcher starts another job or closes,
+// so a repeated failure alerts again instead of silently updating it.
 const launcherNotificationId = (tabId) => `relay-launcher:${tabId}`;
 
 async function clearLauncherNotification(tabId) {
@@ -204,8 +207,6 @@ async function clearLauncherNotification(tabId) {
 }
 
 async function notifyResults(results, { checkDestination = false, launcherTabId = null, launcherClosed = false } = {}) {
-  // Clear first: updating a notification that is still shown may not alert again.
-  if (Number.isInteger(launcherTabId)) await clearLauncherNotification(launcherTabId);
   const failures = results.filter((result) => result.status !== 'confirmed');
   if (!failures.length) return;
 
@@ -387,7 +388,6 @@ async function runLauncherJob(job, attachments) {
           closeLauncher = !tab.active && isLauncherTab(tab);
         }
         if (!job.multiple && !result.ok) {
-          const tab = await chrome.tabs.get(job.tabId);
           if (result.results[0].status === 'stopped' && !result.results[0].preserveDestination &&
               navigation.url && !tab.pendingUrl && tab.url === navigation.url) {
             await chrome.tabs.update(job.tabId, { url: chrome.runtime.getURL('newtab.html') });
@@ -462,7 +462,10 @@ async function startLauncherJob(message, sender, sendResponse) {
     return true;
   });
   sendResponse({ accepted: true, jobId: job.id });
-  if (started) void runLauncherJob(job, attachments);
+  if (!started) return;
+  // The new job supersedes this launcher's earlier result, of either mode.
+  void clearLauncherNotification(tab.id);
+  void runLauncherJob(job, attachments);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -484,10 +487,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.action === 'open-delivery-tab') {
         const target = job?.id === message.jobId && job.result?.results.find(({ siteId }) => siteId === message.siteId);
         if (!Number.isInteger(target?.tabId) || target.tabId === tab.id) return { ok: false };
+        // Relay opened this tab for the job. Show it wherever it is now: a
+        // sign-in redirect or a page still loading is what the user must see.
         const destination = await chrome.tabs.get(target.tabId).catch(() => null);
-        if (!destination || destination.pendingUrl || (target.siteId === 'google'
-          ? !RelaySites.isGoogleAiPage(destination.url)
-          : RelaySites.findSiteByUrl(destination.url)?.id !== target.siteId)) return { ok: false };
+        if (!destination) return { ok: false };
         await chrome.tabs.update(target.tabId, { active: true });
         if (Number.isInteger(destination.windowId)) await chrome.windows.update(destination.windowId, { focused: true });
         return { ok: true };

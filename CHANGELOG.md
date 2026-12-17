@@ -11,7 +11,7 @@
 - Fix a submission-check crash while waiting for Google AI Mode or text-only chat Send controls to become enabled.
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
 - Preserve paragraph and hard line breaks when verifying Grok and other ProseMirror drafts, so multiline prompts are not rejected because of rendered paragraph spacing.
-- Handle Doubao uploads and submission in one request.
+- Handle Doubao uploads and submission in one request. Give Doubao attachments the same upload and confirmation time as the other services, and verify multiline Doubao drafts by their real line breaks.
 - Recover a missing launcher acknowledgement using the existing job. Clear the draft when all destinations succeed.
 - Ignore Enter in the launcher while a navigation away is loading. A second Enter after typing a URL in the address bar no longer opens the selected service.
 - Keep a pending delivery locked while Relay cannot read its status, instead of offering a retry that the worker would reject.
@@ -20,10 +20,10 @@
 
 ### Launcher
 
-- Remember Multiple services and the selected services for the next new tab.
+- Remember Multiple services and the selected services for the next new tab. Switching modes after a partial result no longer saves the narrowed retry selection.
 - Add **Select all** / **Clear all** in multiple mode.
 - Open multi-service destinations in launcher order inside a `Relay Group` tab group named with the send time. Retries after a result that needs attention join the same group.
-- Switch to the first tab of a multi-service send, and close the launcher once every service confirms delivery. A launcher with results that need attention stays open in the background, and its notification brings it back. Each new result replaces that notification, so a repeated failure alerts again. Closing the launcher during a multi-service send no longer cancels the remaining services.
+- Switch to the first tab of a multi-service send, and close the launcher once every service confirms delivery. A launcher with results that need attention stays open in the background, and its notification brings it back. Each new result replaces that notification, so a repeated failure alerts again. Closing the launcher during a multi-service send no longer cancels the remaining services, including Gemini. **Open** shows a service's tab even after it moves to a sign-in page or while it is still loading.
 - Add an options page to reorder and hide services. `Alt / Option + number` follows the visible order, and a shorter row stays centered above the composer.
 - Add **Ask with Relay** to the selected-text menu. It opens a launcher with the text filled in and does not send until you press Enter.
 
