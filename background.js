@@ -50,29 +50,36 @@ async function findFirstSiteTab(site, preferredWindowId) {
   )[0] || null;
 }
 
-async function waitForTabComplete(tabId, timeoutMs = 30000) {
-  const deadline = Date.now() + timeoutMs;
+// One slow image or tracker can keep a usable page loading for minutes. After
+// slowMs, accept a page whose content script answers: it runs once the DOM is ready.
+async function waitForPage(tabId, siteId, timeoutMs = 30000, slowMs = 8000) {
+  const startedAt = Date.now();
 
-  while (Date.now() < deadline) {
+  while (Date.now() - startedAt < timeoutMs) {
     const tab = await chrome.tabs.get(tabId);
-    if (tab.status === 'complete' && !tab.pendingUrl) return tab;
+    if (!tab.pendingUrl && (tab.status === 'complete' ||
+        (Date.now() - startedAt >= slowMs && await pingContentScript(tabId, siteId)))) return tab;
     await delay(250);
   }
 
   throw new Error('Timed out while waiting for the page to load.');
 }
 
+async function pingContentScript(tabId, siteId) {
+  try {
+    const response = await sendToDocument(tabId, { action: 'ping' }, 1000);
+    return response?.ok && response.siteId === siteId ? response.documentToken : null;
+  } catch (_error) {
+    return null; // The content script is not ready yet.
+  }
+}
+
 async function waitForContentScript(tabId, siteId, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
-    try {
-      const response = await sendToDocument(tabId, { action: 'ping' }, 1000);
-      if (response?.ok && response.siteId === siteId && response.documentToken) return response.documentToken;
-    } catch (_error) {
-      // The content script is not ready yet.
-    }
-
+    const documentToken = await pingContentScript(tabId, siteId);
+    if (documentToken) return documentToken;
     await delay(400);
   }
 
@@ -245,7 +252,7 @@ function sendToDocument(tabId, message, timeoutMs) {
 
 // Wait until a fresh chat page is loaded and its content script answers.
 async function waitForDestination(siteId, tabId, url, navigation = {}) {
-  const initialPage = await waitForTabComplete(tabId);
+  const initialPage = await waitForPage(tabId, siteId);
   if (!RelaySites.isFreshDestination(siteId, url, initialPage.url)) {
     throw new Error('The destination page changed before sending.');
   }

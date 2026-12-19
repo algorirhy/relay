@@ -15,6 +15,8 @@
     '[data-message-author-role="user"]', '[data-testid*="user-message" i]',
     'user-query', '.user-query', '[class*="user-message" i]', '[class*="userMessage"]',
     '[data-xid="aim-mars-turn-root"]', // Google AI Mode: one question with its answer.
+    '[data-testid="send_message"]', // Doubao
+    '.ds-message:not(:has(.ds-markdown))', // DeepSeek: only answers contain Markdown.
   ];
 
   const normalize = (text) => text.trim().replace(/\s+/g, ' ');

@@ -10,6 +10,9 @@ const source = fs.readFileSync(path.resolve(__dirname, '..', 'drafts.js'), 'utf8
 function matches(element, selector) {
   return selector.split(/,\s*/).some((part) => {
     const negated = [];
+    if (part.endsWith(':not(:has(.ds-markdown))')) {
+      return !element.querySelectorAll('.ds-markdown').length && matches(element, part.replace(':not(:has(.ds-markdown))', ''));
+    }
     const own = part.replace(/:not\(([^)]*)\)/g, (_match, inner) => { negated.push(inner); return ''; });
     const attribute = (_name) => {
       const [, name, operator, expected = '', insensitive] = _name.match(/^\[([\w-]+)(?:([*^]?=)"([^"]*)"( i)?)?\]$/);
@@ -103,4 +106,16 @@ test('a Google AI Mode question is recognized inside its conversation turn', () 
   const { matchingMessageCount } = load(h('body', {}, turn));
   assert.equal(matchingMessageCount('First\n\nSecond', [image]), 1);
   assert.equal(matchingMessageCount('Another question', [image]), 0);
+});
+
+test('Doubao and DeepSeek questions are recognized, and an answer that quotes one is not', () => {
+  const message = (attributes, text, ...children) => Object.assign(h('div', attributes, ...children), { innerText: text });
+  const { matchingMessageCount } = load(h('body', {},
+    message({ 'data-testid': 'send_message' }, 'From Doubao\nSecond line\n展开全部'),
+    message({ 'data-testid': 'receive_message' }, 'From Doubao\nSecond line'),
+    message({ class: 'x ds-message' }, 'From DeepSeek'),
+    message({ class: 'ds-message' }, 'From DeepSeek', h('div', { class: 'ds-markdown' })),
+  ));
+  assert.equal(matchingMessageCount('From Doubao\n\nSecond line', []), 1);
+  assert.equal(matchingMessageCount('From DeepSeek', []), 1);
 });

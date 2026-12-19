@@ -38,6 +38,8 @@ function createHarness(initialTabs, {
   afterStorageRead = () => {},
   afterQuery = () => {},
   now = Date.now,
+  fastPolling = false,
+  contentScriptFails = false,
   groupFails = false,
 } = {}) {
   const tabs = initialTabs.map((tab) => ({ status: 'complete', ...tab }));
@@ -186,6 +188,7 @@ function createHarness(initialTabs, {
           records.shortcuts.push({ tabId, ...message });
         }
         if (message.action === 'ping') {
+          if (contentScriptFails) throw new Error('Receiving end does not exist');
           const siteId = siteIdFromUrl(tab.url);
           const documentToken = tab.documentToken || 'document';
           afterPing(tab);
@@ -223,7 +226,7 @@ function createHarness(initialTabs, {
     URL,
     chrome,
     console: { error() {}, log() {}, warn() {} },
-    setTimeout,
+    setTimeout: (callback, ms) => fastPolling && ms <= 400 ? setImmediate(callback) : setTimeout(callback, ms),
     clearTimeout,
     setInterval,
     clearInterval,
@@ -713,6 +716,21 @@ test('multiple delivery leaves a matching tab alone when it is navigating elsewh
   assert.deepEqual(h.records.updated, []);
   assert.equal(h.records.created.length, 1);
   assert.equal(h.records.submitted[0].tabId, h.records.created[0].id);
+});
+
+test('a usable page that never finishes loading still receives the prompt', async () => {
+  for (const contentScriptFails of [false, true]) {
+    let clock = 0;
+    const h = createHarness([launcherTab], {
+      now: () => (clock += 2000), fastPolling: true, contentScriptFails,
+      afterNavigate: (tab) => { tab.status = 'loading'; },
+    });
+    await h.request({ action: 'launch-prompt', siteIds: ['doubao'], prompt: 'Slow page', multiple: true });
+    const job = await h.waitForLauncher();
+    assert.equal(job.result.ok, !contentScriptFails);
+    assert.equal(h.records.submitted.length, contentScriptFails ? 0 : 1);
+    if (contentScriptFails) assert.match(job.result.results[0].error, /Timed out while waiting/);
+  }
 });
 
 test('multi-service delivery opens tabs in launcher order inside one expanded Relay group', async () => {
