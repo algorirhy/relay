@@ -18,9 +18,11 @@ function createHarness({
   sendReadyAfter = 0, focusSendOnClick = false, inputEventOnClick, delayPromptRender = false,
   keepPromptOnConfirm = false, initialAttachments = [], showUploads = true,
   pageBlockedByDialog = false, sendBlocked = false, uploadingSelectors = [], previewsOutsideSendRow = false,
+  sendsThroughForm = false, sendInForm = sendsThroughForm,
 } = {}) {
   let clock = 0;
   let clickCount = 0;
+  let formSubmitCount = 0;
   let runtimeMessageListener;
   const uploads = [];
   const sentPrompts = [];
@@ -163,8 +165,22 @@ function createHarness({
     querySelector: () => null,
     querySelectorAll: (selector) => selector === '#send' ? [sendButton] : [],
   };
+  // Like ChatGPT, the button sends on click and the form sends on submit.
+  if (sendInForm) {
+    sendButton.type = 'submit';
+    sendButton.form = {
+      requestSubmit(button) {
+        assert.equal(button, sendButton);
+        formSubmitCount += 1;
+        deliver();
+      },
+    };
+  }
   sendButton.click = () => {
     clickCount += 1;
+    deliver();
+  };
+  const deliver = () => {
     clickTimes.push(clock);
     sentPrompts.push(editor.value);
     if (focusSendOnClick) sendButton.focus();
@@ -178,7 +194,7 @@ function createHarness({
       editor.isConnected = false;
       editor = createEditor();
       editor.value = editedOnClick;
-    } else if (clickCount >= confirmOnClick) {
+    } else if (clickCount + formSubmitCount >= confirmOnClick) {
       const message = editor.value || uploadedNames.join('\n');
       if (confirmationDelay) {
         pendingMessage = message;
@@ -201,6 +217,7 @@ function createHarness({
     attachmentButtonTexts: [],
     uploadingSelectors,
     previewsOutsideSendRow,
+    sendsThroughForm,
   };
 
   const document = {
@@ -314,6 +331,7 @@ function createHarness({
     submit,
     check: (prompt) => submit(prompt, [], 'check-prompt'),
     clickCount: () => clickCount,
+    formSubmitCount: () => formSubmitCount,
     prompt: () => editor.value,
     sendHasFocus: () => document.activeElement === sendButton,
     uploads,
@@ -686,5 +704,26 @@ test('a check reports test text that the site did not let Relay clear', async ()
   assert.equal(result.ok, false);
   assert.match(result.error, /could not clear its test text/);
   assert.equal(result.preserveDestination, true);
+  assert.equal(harness.clickCount(), 0);
+});
+
+test('a site that sends on both click and submit gets only the form submission', async () => {
+  const harness = createHarness({ sendsThroughForm: true });
+  assert.equal((await harness.submit('Once')).ok, true);
+  assert.equal(harness.formSubmitCount(), 1);
+  assert.equal(harness.clickCount(), 0);
+  assert.deepEqual(harness.sentPrompts, ['Once']);
+});
+
+test('a form-sending site still works when its Send button is outside a form', async () => {
+  const harness = createHarness({ sendsThroughForm: true, sendInForm: false });
+  assert.equal((await harness.submit('Once')).ok, true);
+  assert.equal(harness.clickCount(), 1);
+});
+
+test('an unconfirmed form submission is not repeated', async () => {
+  const harness = createHarness({ sendsThroughForm: true, confirmOnClick: Infinity });
+  assert.equal((await harness.submit('Once')).ok, false);
+  assert.equal(harness.formSubmitCount(), 1);
   assert.equal(harness.clickCount(), 0);
 });

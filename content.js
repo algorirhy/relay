@@ -694,7 +694,8 @@
 
       const before = RelayDrafts.matchingMessageCount(prompt, files);
       delivery.submitted = true;
-      send.click();
+      if (site.sendsThroughForm && send.type === 'submit' && send.form) send.form.requestSubmit(send);
+      else send.click();
 
       const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 15000);
       while (Date.now() < deadline) {

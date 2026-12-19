@@ -14,6 +14,9 @@
       newChatUrl: 'https://chatgpt.com/',
       // Background tabs show no upload progress, only a preview without a name.
       uploadingSelectors: ['img[alt=""][src^="blob:"]'],
+      // Its Send button submits on click and again through the form. A scripted
+      // click runs both, and ChatGPT keeps the second prompt as a new-chat draft.
+      sendsThroughForm: true,
       newChatSelectors: [
         'a[data-testid="create-new-chat-button"]',
         'button[data-testid="create-new-chat-button"]',

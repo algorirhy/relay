@@ -12,6 +12,7 @@
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
 - Verify filled prompts by their words and line boundaries instead of their exact spacing. Editors add different spacing between paragraphs, so Gemini, Grok, Doubao and other rich editors could reject any multiline prompt ("did not accept the prompt") although the text was already in place.
 - Fix sends with files stopping before submission on Grok, ChatGPT, DeepSeek and Doubao ("did not show all requested files ready") although the files were attached. Relay now recognizes previews that change during the upload, files shown only by name, and previews outside the Send row.
+- Stop leaving the sent prompt in ChatGPT's new-chat composer. ChatGPT handled Relay's click twice and kept the second copy as a draft, which reappeared after deleting the conversation and could block the next send.
 - Keep sending when a site dialog covers the page after an upload, such as ChatGPT's notice that its file storage is full.
 - Confirm sent messages in the current Google AI Mode, Doubao and DeepSeek page layouts, instead of waiting and then asking to check a delivery that succeeded.
 - Stop waiting for every last resource on a destination page. After 8 seconds, Relay continues once its script on the page answers, so one stalled request no longer ends in "Timed out while waiting for the page to load".
