@@ -373,18 +373,17 @@
     }
 
     selection.removeAllRanges();
-    if (!inserted || readEditorText(element).trim() !== text.trim()) {
+    if (!inserted || !sameText(readEditorText(element), text)) {
       replaceContentEditableValue(element, text);
     }
     dispatchInputEvents(element, text);
   }
 
-  const { readEditorText } = RelayDrafts;
+  const { readEditorText, sameText } = RelayDrafts;
 
   async function fillPrompt(editor, prompt, url) {
     RelayDrafts.requireEmptyText(editor, readEditorText);
-    const text = prompt.trim();
-    if (!text) return null;
+    if (!prompt.trim()) return null;
 
     if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
       setNativeInputValue(editor, prompt);
@@ -395,7 +394,7 @@
     const deadline = Date.now() + 2000;
     while (Date.now() < deadline) {
       requireDestination(url);
-      if (editor.isConnected && readEditorText(editor).trim() === text) {
+      if (editor.isConnected && sameText(readEditorText(editor), prompt)) {
         return RelayDrafts.trackInserted(editor, readEditorText, (target) => {
           if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
             setNativeInputValue(target, '');
@@ -686,6 +685,8 @@
         throw new Error('The attachments changed before sending.');
       }
 
+      if (delivery.checkOnly) return RelayDrafts.finishCheck(draft, editor, readEditorText);
+
       const before = RelayDrafts.matchingMessageCount(prompt, files);
       delivery.submitted = true;
       send.click();
@@ -720,11 +721,11 @@
 
     if (site.id === 'doubao') {
       // A lost bridge response leaves the outcome unknown.
-      delivery.submitted = true;
+      delivery.submitted = !delivery.checkOnly;
       // Uploads get the whole delivery deadline, as on the other services.
       const bridgeMs = attachments.length ? Math.max(0, expiresAt - Date.now()) : 90000;
       const result = await requestPageMainWorld(
-        site.id, 'page-submit', {
+        site.id, delivery.checkOnly ? 'page-check' : 'page-submit', {
           url, prompt: normalizedPrompt, attachments, expiresAt: Math.min(expiresAt, Date.now() + bridgeMs),
         }, bridgeMs,
       );
@@ -746,7 +747,7 @@
     }
     requireDestination(url);
     const method = await fillAndSend(site, editor, normalizedPrompt, files, url, delivery, files.length ? ATTACHMENT_TIMEOUT_MS : 6000);
-    console.log(`${LOG_PREFIX} Observed a submitted message for ${site.name} using ${method}.`);
+    if (!delivery.checkOnly) console.log(`${LOG_PREFIX} Observed a submitted message for ${site.name} using ${method}.`);
     return { ok: true, siteId: site.id, method, attachmentCount: files.length };
   }
 
@@ -763,8 +764,8 @@
       return false;
     }
 
-    if (message?.action === 'submit-prompt') {
-      const delivery = { submitted: false, preserveDestination: false };
+    if (message?.action === 'submit-prompt' || message?.action === 'check-prompt') {
+      const delivery = { submitted: false, preserveDestination: false, checkOnly: message.action === 'check-prompt' };
       submitPrompt(message, delivery)
         .then(sendResponse)
         .catch((error) => sendResponse({

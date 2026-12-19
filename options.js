@@ -157,6 +157,44 @@
     }));
   }
 
+  const checkList = document.getElementById('check-list');
+  const checkButton = document.getElementById('check-services');
+  const checkStatus = document.getElementById('check-status');
+
+  async function checkService(service) {
+    const item = document.createElement('li');
+    item.className = 'command-row';
+    const name = document.createElement('span');
+    name.textContent = service.name;
+    const result = document.createElement('span');
+    result.className = 'check-result';
+    result.textContent = 'Checking…';
+    item.append(name, result);
+    checkList.append(item);
+
+    const response = await chrome.runtime.sendMessage({ action: 'check-service', siteId: service.id })
+      .catch((error) => ({ ok: false, error: error.message }));
+    result.dataset.state = response?.ok ? 'ready' : 'failed';
+    result.textContent = response?.ok ? 'Ready' : response?.error || 'No answer from Relay.';
+    return Boolean(response?.ok);
+  }
+
+  checkButton.addEventListener('click', async () => {
+    // Google without files is a plain search URL, so there is no page to check.
+    const services = RelayLayout.visibleServices(layout).filter(({ id }) => id !== 'google');
+    checkList.replaceChildren();
+    checkList.hidden = !services.length;
+    if (!services.length) {
+      checkStatus.textContent = 'No chat services are shown in the launcher.';
+      return;
+    }
+    checkButton.disabled = true;
+    checkStatus.textContent = 'Nothing is sent during the check.';
+    const results = await Promise.all(services.map(checkService));
+    checkStatus.textContent = `${results.filter(Boolean).length} of ${results.length} ready. Nothing was sent.`;
+    checkButton.disabled = false;
+  });
+
   const shortcutsStatus = document.getElementById('shortcuts-status');
   document.getElementById('edit-shortcuts').addEventListener('click', () => {
     shortcutsStatus.textContent = '';

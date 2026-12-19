@@ -13,6 +13,7 @@ Relay has no developer-operated backend, analytics, advertising, or tracking. It
 | Last service choices | Single-service ID, Multiple services on or off, and the selected multi-service IDs, saved in extension-origin `localStorage`. |
 | Service order and visibility | Service IDs in your chosen order and the IDs of hidden services, saved in extension-origin `localStorage`. |
 | Ask with Relay text | The selected text, kept in `chrome.storage.session` under a one-time key until the new launcher reads it, then removed. The text is not placed in the launcher URL. |
+| Service check | **Check services** types a fixed test text into a new chat on each visible chat service, then clears it. Relay does not send it or include any of your content. |
 | Google search | Terms appear in the destination URL and may enter browser history. |
 | Clipboard | Changed only by an explicit **Copy prompt** fallback; system clipboard history/sync settings then apply. |
 
@@ -22,7 +23,7 @@ Once all selected operations succeed, recovery text, file metadata, and retained
 
 | Permission | Purpose |
 | --- | --- |
-| `tabs` | Identify the launcher, open, navigate, or focus destination tabs, and close the launcher after a confirmed multi-service send. |
+| `tabs` | Identify the launcher, open, navigate, or focus destination tabs, close the launcher after a confirmed multi-service send, and close service-check tabs that pass. |
 | `tabGroups` | Name and keep open the tab group for multi-service destination tabs. |
 | `contextMenus` | Add **Ask with Relay** to the menu for selected text. Relay reads only the selection you choose it for. |
 | `notifications` | Report failed or unconfirmed delivery, and return to the launcher on click. |
@@ -43,6 +44,7 @@ Relay 没有开发者后端、使用分析、广告或跟踪，不截取 AI 回�
 | 上次选择的服务 | 单选服务 ID、Multiple services 开关状态和多选服务 ID，保存在扩展来源的 `localStorage`。 |
 | 服务顺序和显示 | 你设定顺序下的服务 ID 及被隐藏的服务 ID，保存在扩展来源的 `localStorage`。 |
 | Ask with Relay 文字 | 选中的文字以一次性键暂存在 `chrome.storage.session`，新启动器读取后立即删除。文字不会写入启动器 URL。 |
+| 服务检查 | 点击 **Check services** 后，Relay 会在每个显示的聊天服务的新对话中填入固定的测试文字，然后清空。不会发送，也不包含你的任何内容。 |
 | Google 搜索 | 搜索词包含在目标 URL 中，可能进入浏览器历史。 |
 | 剪贴板 | 仅主动点击 **Copy prompt** 时覆盖；之后受系统剪贴板历史 / 同步设置影响。 |
 
@@ -52,7 +54,7 @@ Relay 没有开发者后端、使用分析、广告或跟踪，不截取 AI 回�
 
 | 权限 | 用途 |
 | --- | --- |
-| `tabs` | 识别启动器，打开、导航或聚焦目标标签页，并在多服务发送全部确认后关闭启动器标签页。 |
+| `tabs` | 识别启动器，打开、导航或聚焦目标标签页，并在多服务发送全部确认后关闭启动器标签页，以及关闭检查通过的服务标签页。 |
 | `tabGroups` | 为多选发送打开的标签页命名标签组并保持展开。 |
 | `contextMenus` | 在选中文字的右键菜单中加入 **Ask with Relay**，只读取你选择交给 Relay 的文字。 |
 | `notifications` | 提示发送失败或未确认发送，并支持点击返回启动器。 |

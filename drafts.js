@@ -14,6 +14,14 @@
     'user-query', '.user-query', '[class*="user-message" i]', '[class*="userMessage"]',
   ];
 
+  const normalize = (text) => text.trim().replace(/\s+/g, ' ');
+
+  // Editors and innerText differ in how many line breaks they put between
+  // paragraphs, so compare the words and where they break, not the spacing.
+  function sameText(left, right) {
+    return normalize(left) === normalize(right);
+  }
+
   function attachmentSnapshot(root) {
     const groups = [...attachmentSelectors, mediaPreviews].map((selector) => [...(root?.querySelectorAll(selector) || [])]);
     const previews = [...new Set(groups.flat())];
@@ -45,40 +53,25 @@
   }
 
   function matchingMessageCount(prompt, files) {
-    const normalize = (text) => text.trim().replace(/\s+/g, ' ');
+    const lines = (text) => text.split('\n').map(normalize).filter(Boolean);
     const wanted = normalize(prompt);
+    const wantedLines = lines(prompt).join('\n');
     const messages = new Set(messageSelectors.flatMap((selector) => [...document.querySelectorAll(selector)]));
     return [...messages].filter((message) => {
       const text = message.innerText || message.textContent || '';
-      if (wanted && (normalize(text) === wanted || text.split('\n').some((line) => normalize(line) === wanted))) return true;
+      // A site may put its own lines around the message, such as "You said".
+      if (wanted && (normalize(text) === wanted || `\n${lines(text).join('\n')}\n`.includes(`\n${wantedLines}\n`))) return true;
       if (wanted || !files.length) return false;
-      const lines = text.split('\n').map((line) => line.trim());
-      return files.every(({ name }) => lines.includes(name)) ||
+      const shown = text.split('\n').map((line) => line.trim());
+      return files.every(({ name }) => shown.includes(name)) ||
         (files.every(({ type }) => type.startsWith('image/')) && message.querySelectorAll?.('img').length === files.length);
     }).length;
   }
 
-  // Read a composer's text as the user typed it, in either extension world.
+  // Read a composer's text in either extension world. Compare it with sameText.
   function readEditorText(element) {
     if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) {
       return element.value;
-    }
-    const paragraphs = [...element.childNodes];
-    if (element.matches('.ProseMirror, .ql-editor') && paragraphs.length &&
-        paragraphs.every((node) => node.nodeName === 'P')) {
-      // Plain multiline ProseMirror and Quill (Gemini) drafts use paragraphs. Chromium's
-      // innerText adds extra paragraph spacing, so serialize the draft's actual line breaks.
-      const readInline = (node) => {
-        if (node.nodeType === 3) return node.textContent;
-        if (node.nodeName === 'BR') {
-          return node.classList.contains('ProseMirror-trailingBreak') ? '' : '\n';
-        }
-        return [...node.childNodes].map(readInline).join('');
-      };
-      return paragraphs.map((paragraph) => (
-        paragraph.childNodes.length === 1 && paragraph.firstChild.nodeName === 'BR'
-          ? '' : readInline(paragraph)
-      )).join('\n');
     }
     return element.innerText || element.textContent || '';
   }
@@ -97,10 +90,10 @@
     const events = ['beforeinput', 'input', 'compositionstart'];
     let edited = false;
     const markEdited = (event) => {
-      if (event.isTrusted || readText(editor) !== inserted) edited = true;
+      if (event.isTrusted || !sameText(readText(editor), inserted)) edited = true;
     };
     for (const event of events) editor.addEventListener(event, markEdited);
-    const owns = () => !edited && editor.isConnected && window.location.href === url && readText(editor) === inserted;
+    const owns = () => !edited && editor.isConnected && window.location.href === url && sameText(readText(editor), inserted);
 
     const finish = (clear) => {
       for (const event of events) editor.removeEventListener(event, markEdited);
@@ -131,6 +124,18 @@
     return { owns, finish };
   }
 
+  // A check fills the real composer and stops here instead of clicking Send.
+  // Text left behind would block the next delivery, so confirm it is gone.
+  async function finishCheck(draft, editor, readText) {
+    draft.finish(true);
+    const deadline = Date.now() + 1000;
+    while (readText(editor).trim()) {
+      if (Date.now() >= deadline) throw new Error('Relay could not clear its test text.');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return 'check';
+  }
+
   async function withCleanup(getDraft, delivery, send) {
     let failure;
     try {
@@ -149,6 +154,6 @@
   }
 
   globalThis.RelayDrafts = Object.freeze({
-    readEditorText, requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessageCount, trackInserted, withCleanup,
+    readEditorText, sameText, requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessageCount, trackInserted, finishCheck, withCleanup,
   });
 })();

@@ -60,7 +60,6 @@ function createHarness({ clearsUpload = false, previewDelay = 0, proseMirror = f
         return { nodeName: 'P', childNodes: [text], firstChild: text };
       }) : [];
     }
-    matches(selector) { return selector.split(', ').includes('.ProseMirror'); }
   }
 
   const root = new Element();
@@ -185,18 +184,21 @@ function createHarness({ clearsUpload = false, previewDelay = 0, proseMirror = f
     vm.runInContext(read(file), context, { filename: file });
   }
 
+  async function submit(prompt, attachments = [], action = 'submit-prompt') {
+    let expectedDocument;
+    runtimeListener({ action: 'ping' }, {}, (response) => { expectedDocument = response.documentToken; });
+    return new Promise((resolve) => runtimeListener(
+      { action, prompt, attachments, expectedDocument, expiresAt: clock + 90000 }, {}, resolve,
+    ));
+  }
+
   return {
     editor: () => editor,
     clicks: () => clicks,
     uploads: () => uploads,
     insertions: () => insertions,
-    async submit(prompt, attachments = []) {
-      let expectedDocument;
-      runtimeListener({ action: 'ping' }, {}, (response) => { expectedDocument = response.documentToken; });
-      return new Promise((resolve) => runtimeListener(
-        { action: 'submit-prompt', prompt, attachments, expectedDocument, expiresAt: clock + 90000 }, {}, resolve,
-      ));
-    },
+    check: (prompt) => submit(prompt, [], 'check-prompt'),
+    submit,
     async submitMain(prompt) {
       window.postMessage({ source: 'relay-extension', siteId: 'doubao', action: 'page-submit', requestId: 'test', url: location.href, prompt, expiresAt: clock + 90000 });
       for (let index = 0; index < 2000 && !results.length; index += 1) await new Promise(queueMicrotask);
@@ -286,7 +288,7 @@ test('Doubao does not confirm a send merely because the editor disappears', asyn
 
 const note = { name: 'notes.txt', type: 'text/plain', dataUrl: 'data:text/plain;base64,YQ==' };
 
-test('Doubao verifies a multiline ProseMirror draft by its real line breaks', async () => {
+test('Doubao verifies a multiline draft whatever spacing the editor puts between paragraphs', async () => {
   const harness = createHarness({ proseMirror: true });
   const response = await harness.submit('First line\nSecond line');
   assert.equal(response.ok, true, response.error);
@@ -339,4 +341,14 @@ test('Doubao does not send a draft whose uploaded file never appears', async () 
   assert.match(response.error, /requested attachments/);
   assert.equal(harness.uploads(), 1);
   assert.equal(harness.clicks(), 0);
+});
+
+test('a Doubao check fills and clears the editor without clicking Send', async () => {
+  const harness = createHarness({ proseMirror: true, sendAfterTyping: true });
+  const result = await harness.check('Relay check\n\nLast line');
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.method, 'check');
+  assert.equal(harness.insertions(), 1);
+  assert.equal(harness.clicks(), 0);
+  assert.equal(harness.editor().innerText, '');
 });

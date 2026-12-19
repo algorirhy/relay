@@ -7,11 +7,11 @@ Relay is a Chrome Manifest V3 extension written in plain JavaScript, HTML, and C
 | `manifest.json` | New-tab override, toolbar action, permissions, keyboard commands, and script registration. |
 | `newtab.html`, `newtab.js`, `styles.css`, `theme.css` | Composer, file picker, service selection, shortcuts, results, and draft recovery. |
 | `layout.js` | Service order and visibility shared by the launcher and options page. |
-| `options.html`, `options.js`, `options.css` | Reorder and hide launcher services, and show the command shortcuts Chrome assigned. |
+| `options.html`, `options.js`, `options.css` | Reorder and hide launcher services, check them against the real sites, and show the command shortcuts Chrome assigned. |
 | `sites.js` | Service order, supported hosts, new-chat URLs, and selectors for chat controls and delete menus. Google uses a separate AI Mode route for requests with files. |
 | `attachments.js` | Shared limits, metadata, payload validation, decoding, and file input matching. |
-| `drafts.js` | Reads editor text across worlds, protects existing website drafts, and tracks text inserted by the current job. |
-| `background.js` | Validates launcher requests, coordinates tabs, tab groups and delivery, keeps session drafts, handles **Ask with Relay**, and reports failures. |
+| `drafts.js` | Reads and compares editor text in both extension worlds, protects existing website drafts, tracks text inserted by the current job, and matches submitted messages. |
+| `background.js` | Validates launcher requests, coordinates tabs, tab groups and delivery, keeps session drafts, handles **Ask with Relay** and service checks, and reports failures. |
 | `content.js` | Site shortcuts, editor and file input handling, and submission checks. |
 | `page-main.js` | Page-context bridge for Gemini and Doubao uploads and Doubao submission. |
 | `tests/` | Node regressions for manifest/catalog, composer, worker, and page adapters. |
@@ -34,11 +34,12 @@ The launcher, worker, and provider adapters own their respective transitions. Dr
 | Recovery record | `background.js`: absent → pending → complete. A pending record with no owning worker job reads as interrupted. | Save the request before acknowledgement and each target state as it changes. Recover confirmed results individually. A dispatched target without a result becomes unconfirmed. See [Privacy](../PRIVACY.md). |
 | Destination routing | Single delivery uses its launcher tab. Multiple delivery opens fresh tabs in a group (the first active if the launcher is active). | Verify the fresh URL and content-script document token. Return automatically to the launcher only after a pre-submit failure with no destination draft or navigation to preserve. |
 | Google web search | `newtab.js` navigates the current tab in single mode. `background.js` opens a new tab in the group in multiple mode. | Success measures tab creation, so the result is reported as opened search. |
-| Generic chat | Reacquire an empty composer after uploads, verify the requested attachments, fill, wait for a scoped Send button, and click it once. | A matching new user message provides confirmation. A cleared editor, a URL change, or a timeout alone leaves the outcome unconfirmed. |
+| Generic chat | Reacquire an empty composer after uploads, verify the requested attachments, fill, wait for a scoped Send button, and click it once. | Compare editor text with `RelayDrafts.sameText`, which ignores spacing because editors and `innerText` separate paragraphs differently. Lines that run together still stop the send. A new user message containing every prompt line in order provides confirmation. A cleared editor, a URL change, or a timeout alone leaves the outcome unconfirmed. |
+| Service check | `options.js` sends `check-service` for each visible chat service. `background.js` opens a fresh background tab and sends `check-prompt`, which follows the text delivery path up to the click, then clears the test text. Doubao uses `page-check` on the page bridge. | Only the options page can start a check. It never clicks Send or uploads a file, so uploads and message confirmation stay unchecked. A tab closes after it passes and stays open otherwise. |
 | Google AI Mode | Upload or paste once, then use the shared composer and confirmation checks. | Availability and preview detection depend on account access and the site UI. |
 | Page bridge | Pair isolated-world and main-world request and result by origin, action and request ID. | Check the URL and dispatch deadline before sending. A lost bridge response is unconfirmed. |
 | Gemini upload | `page-main.js`: find input → open upload menu if needed → use a compatible input or the shared multi-file input. | Check the file assignment before dispatching `change`: Gemini reads the files and then clears its input. Gemini validates the files in its own uploader, and the generic adapter confirms the preview and handles submission. |
-| Doubao delivery | Use the main-world uploader and editor. Wait for attachment previews and a stable Send button, then click once. | Use the same draft ownership and matching-message checks, the same ProseMirror text reader (`RelayDrafts.readEditorText`) and the same attachment timeouts as the generic adapter. |
+| Doubao delivery | Use the main-world uploader and editor. Wait for attachment previews and a stable Send button, then click once. | Use the same draft ownership and matching-message checks, the same text comparison and the same attachment timeouts as the generic adapter. |
 | Provider navigation | `background.js` forwards Chrome's `new-chat` command to `content.js`. Relay adapts conversation search for Gemini and Google AI Mode. | New chat runs only from the extension command so rebinding in `chrome://extensions/shortcuts` takes effect. Chrome leaves a suggested key unassigned when it conflicts, so the options page shows each command's key or **Not set**. Allow native search shortcuts to reach the site. For AI Mode, open the sidebar if needed and verify the URL before clicking **Search threads**. |
 | Chat deletion | `content.js` handles the shortcut on a conversation page. Provider settings in `sites.js` identify the current menu and delete item. | ChatGPT and Grok handle their shortcuts natively. Relay matches the current URL or saved thread ID and stops if the page changes or another input interrupts the flow. The site handles any confirmation dialog. |
 
@@ -51,6 +52,7 @@ Page adapters check for existing text and attachment previews before writing. Cl
 - Update exact hosts, new-chat URLs and ordered selectors in `sites.js` alongside manifest matches. A multi-service Gemini launch uses the existing account path when available.
 - Reacquire the composer after uploads and verify the original URL before modifying the draft. A removed editor or disabled Send button can be a rerender. Provider DOM signals are evidence of submission, with no server acknowledgement.
 - Keep Gemini upload and Doubao delivery in the page's world for framework handlers. Test Doubao's rich-text and legacy editors and verify attachment previews on both.
+- Gemini also serves some sessions a Lexical composer (`[data-test-id="prompt-input"]`, seen in December 2026). Relay does not support it yet and stops with "Could not find the Gemini message input". Inserting multiline text there with `execCommand` drops the line breaks, so it needs its own fill and clear steps.
 - Keep attachment limits consistent with existing drafts. Each displayed MB is 1,048,576 bytes.
 
 ## Validation and release
@@ -63,7 +65,9 @@ for file in *.js tests/*.js; do node --check "$file" || exit 1; done
 git diff --check
 ```
 
-Use a separate Chrome profile for browser checks. Block external traffic or resolve test hosts to a local HTTPS fixture because a new tab's first request can go out before interception.
+Then click **Check services** in Relay's options, in a profile signed in to the services. The Node tests use simulated pages, so this is the check that notices a site change.
+
+Use a separate Chrome profile for the other browser checks. Block external traffic or resolve test hosts to a local HTTPS fixture because a new tab's first request can go out before interception.
 
 - **Delivery.** Check two consecutive sends, a slow attachment, an existing website draft with files, and an upload that never appears. Verify that an unconfirmed send clicks once and keeps the original draft recoverable. Check that a partial multi-service result excludes confirmed destinations from the default retry.
 - **Delete shortcut.** Use a fixture with more than one conversation. Verify that the shortcut selects the delete action for the current one and stops if the URL changes while the menu is opening. Use fixtures to exercise deletion and confirmation.

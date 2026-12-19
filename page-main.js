@@ -251,8 +251,7 @@
     return editor.closest('#input-engine-container') || editor.parentElement;
   }
 
-  // Doubao's rich composer is ProseMirror, whose innerText doubles line breaks.
-  const readDoubaoPrompt = RelayDrafts.readEditorText;
+  const { readEditorText: readDoubaoPrompt, sameText } = RelayDrafts;
 
   function doubaoUploadIsBusy(root) {
     if (!root) return false;
@@ -311,7 +310,7 @@
   }
 
   function setDoubaoPrompt(editor, prompt) {
-    if (readDoubaoPrompt(editor).trim() === prompt.trim()) return;
+    if (sameText(readDoubaoPrompt(editor), prompt)) return;
 
     editor.focus();
     const isTextArea = editor instanceof HTMLTextAreaElement;
@@ -335,7 +334,7 @@
     // sync. Assigning textContent only changes the DOM.
     if (!isTextArea) {
       window.getSelection().removeAllRanges();
-      if (readDoubaoPrompt(editor).trim() !== prompt.trim()) {
+      if (!sameText(readDoubaoPrompt(editor), prompt)) {
         throw new Error('Doubao message input did not accept the prompt.');
       }
       return;
@@ -396,6 +395,8 @@
       if (!RelayDrafts.attachmentsMatch(doubaoComposerRoot(editor), files)) {
         throw new Error('The Doubao attachments changed before sending.');
       }
+      if (delivery.checkOnly) return { method: await RelayDrafts.finishCheck(draft, editor, readDoubaoPrompt) };
+
       const before = RelayDrafts.matchingMessageCount(prompt, files);
       delivery.submitted = true;
       send.click();
@@ -427,11 +428,11 @@
 
     const { action, siteId, requestId, url, prompt, attachments = [], expiresAt } = event.data;
     if (!(siteId === 'gemini' && action === 'page-attach') &&
-        !(siteId === 'doubao' && action === 'page-submit')) return;
+        !(siteId === 'doubao' && ['page-submit', 'page-check'].includes(action))) return;
     if (siteId !== currentSiteId()) return;
 
     const resultAction = `${action}-result`;
-    const delivery = { submitted: false, preserveDestination: false };
+    const delivery = { submitted: false, preserveDestination: false, checkOnly: action === 'page-check' };
     try {
       requireDestination(url);
       if (!(Date.now() < expiresAt)) throw new Error('The destination took too long to become ready.');

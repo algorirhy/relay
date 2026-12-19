@@ -13,7 +13,7 @@ const draftsSource = fs.readFileSync(path.resolve(__dirname, '..', 'drafts.js'),
 
 function createHarness({
   confirmOnClick = 1, acceptedFileTypes = [], initialPrompt = '', changedOnClick, editedOnClick,
-  navigateOnUpload, google = false, leaveAiModeOnSend = false, richText = false, editorClass = 'ProseMirror',
+  navigateOnUpload, google = false, leaveAiModeOnSend = false, richText = false, joinsLines = false, clearWorks = true, messageLabel = '',
   execCommandWorks = true, uploadDuration = 0, confirmationDelay = 0, navigateWhileUploading = false,
   sendReadyAfter = 0, focusSendOnClick = false, inputEventOnClick, delayPromptRender = false,
   keepPromptOnConfirm = false, initialAttachments = [], showUploads = true,
@@ -121,12 +121,13 @@ function createHarness({
       this.value = '';
     }
 
-    matches(selector) { return selector.split(', ').includes(`.${editorClass}`); }
     focus() { super.focus(); selectedEditor = this; }
-    replaceChildren(fragment) { this.childNodes = fragment.childNodes; }
+    replaceChildren(fragment) {
+      if (clearWorks || fragment.textContent) this.childNodes = fragment.childNodes;
+    }
     get innerText() {
       // Chromium adds paragraph separators to the text exposed by Grok's and Gemini's editors.
-      return this.childNodes.map((node) => node.textContent || '\n').join('\n\n');
+      return this.childNodes.map((node) => node.textContent || '\n').join(joinsLines ? '' : '\n\n');
     }
     get value() { return this.childNodes.map((node) => node.textContent).join('\n'); }
     set value(text) {
@@ -177,7 +178,7 @@ function createHarness({
       }
       else {
         if (!keepPromptOnConfirm) editor.value = '';
-        messages.push({ textContent: message });
+        messages.push({ textContent: messageLabel + message });
         uploadedNames = [];
       }
     }
@@ -210,7 +211,7 @@ function createHarness({
     createRange: () => ({ selectNodeContents() {} }),
     execCommand(_command, _ui, text) {
       if (!execCommandWorks) return false;
-      selectedEditor.value = text;
+      if (text || clearWorks) selectedEditor.value = text;
       return true;
     },
   };
@@ -286,12 +287,12 @@ function createHarness({
   vm.runInContext(draftsSource, context, { filename: 'drafts.js' });
   vm.runInContext(contentSource, context, { filename: 'content.js' });
 
-  async function submit(prompt, attachments = []) {
+  async function submit(prompt, attachments = [], action = 'submit-prompt') {
     return new Promise((resolve) => {
       let expectedDocument;
       runtimeMessageListener({ action: 'ping' }, {}, (response) => { expectedDocument = response.documentToken; });
       const keepChannelOpen = runtimeMessageListener(
-        { action: 'submit-prompt', prompt, attachments, expectedDocument, expiresAt: clock + 360000 },
+        { action, prompt, attachments, expectedDocument, expiresAt: clock + 360000 },
         {},
         resolve,
       );
@@ -301,6 +302,7 @@ function createHarness({
 
   return {
     submit,
+    check: (prompt) => submit(prompt, [], 'check-prompt'),
     clickCount: () => clickCount,
     prompt: () => editor.value,
     sendHasFocus: () => document.activeElement === sendButton,
@@ -318,9 +320,9 @@ test('rich-text delivery preserves links and blank lines across consecutive send
   assert.equal(harness.clickCount(), 2);
 });
 
-test('Gemini Quill delivery verifies multiline prompts by their real line breaks', async () => {
+test('multiline prompts are verified whatever spacing the editor puts between paragraphs', async () => {
   for (const execCommandWorks of [true, false]) {
-    const harness = createHarness({ richText: true, editorClass: 'ql-editor', execCommandWorks });
+    const harness = createHarness({ richText: true, execCommandWorks });
     for (const prompt of ['One line', 'First\nSecond', 'First\n\nSecond\n\n\nLast']) {
       const result = await harness.submit(prompt);
       assert.equal(result.ok, true, result.error);
@@ -328,6 +330,32 @@ test('Gemini Quill delivery verifies multiline prompts by their real line breaks
     }
     assert.equal(harness.clickCount(), 3);
   }
+});
+
+test('a multiline message is confirmed when the site labels it', async () => {
+  const harness = createHarness({ richText: true, messageLabel: 'You said\n\n' });
+  assert.equal((await harness.submit('First\n\nSecond\nLast')).ok, true);
+  assert.equal(harness.clickCount(), 1);
+});
+
+test('only a message holding every prompt line in order confirms a delivery', () => {
+  let shown = '';
+  const context = vm.createContext({
+    document: { querySelectorAll: (selector) => selector === '[data-message-author-role="user"]' ? [{ textContent: shown }] : [] },
+  });
+  vm.runInContext(draftsSource, context, { filename: 'drafts.js' });
+  const count = (text) => { shown = text; return context.RelayDrafts.matchingMessageCount('First\n\nSecond', []); };
+  for (const text of ['First\nSecond', 'You said\nFirst\n\n\nSecond\nEdit']) assert.equal(count(text), 1, text);
+  for (const text of ['First', 'First\nOther\nSecond', 'Second\nFirst', 'First\nSecond part']) assert.equal(count(text), 0, text);
+});
+
+test('an editor that runs separate lines together stops before Send', async () => {
+  const harness = createHarness({ richText: true, joinsLines: true });
+  const result = await harness.submit('第一行\n第二行');
+  assert.equal(result.ok, false);
+  assert.equal(result.submitted, false);
+  assert.match(result.error, /did not accept the prompt/);
+  assert.equal(harness.clickCount(), 0);
 });
 
 test('rich-text fallback preserves multiple consecutive blank paragraphs', async () => {
@@ -589,4 +617,34 @@ test('a clearing input alone never confirms a submitted message', async () => {
   assert.equal(response.ok, false);
   assert.equal(response.submitted, true);
   assert.equal(harness.clickCount(), 1);
+});
+
+test('a check follows the delivery path, never clicks Send and leaves no text', async () => {
+  for (const richText of [true, false]) {
+    const harness = createHarness({ richText, sendReadyAfter: 600 });
+    const result = await harness.check('Relay check\n\nLast line');
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.method, 'check');
+    assert.equal(harness.clickCount(), 0);
+    assert.equal(harness.prompt(), '');
+  }
+});
+
+test('a check reports the same failures as a delivery without clicking Send', async () => {
+  const sendUnavailable = createHarness({ sendReadyAfter: Infinity });
+  assert.match((await sendUnavailable.check('Relay check')).error, /enabled Send button/);
+  assert.equal(sendUnavailable.clickCount(), 0);
+
+  const occupied = createHarness({ initialPrompt: 'My draft' });
+  assert.match((await occupied.check('Relay check')).error, /another draft/);
+  assert.equal(occupied.prompt(), 'My draft');
+});
+
+test('a check reports test text that the site did not let Relay clear', async () => {
+  const harness = createHarness({ richText: true, clearWorks: false });
+  const result = await harness.check('Relay check');
+  assert.equal(result.ok, false);
+  assert.match(result.error, /could not clear its test text/);
+  assert.equal(result.preserveDestination, true);
+  assert.equal(harness.clickCount(), 0);
 });

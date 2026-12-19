@@ -158,13 +158,15 @@ function orderedTabOpeners(job) {
   });
 }
 
-function isLauncherUrl(value) {
+function isExtensionPage(value, page) {
   try {
     const url = new URL(value);
-    const launcher = new URL(chrome.runtime.getURL('newtab.html'));
-    return url.protocol === launcher.protocol && url.host === launcher.host && url.pathname === launcher.pathname;
+    const expected = new URL(chrome.runtime.getURL(page));
+    return url.protocol === expected.protocol && url.host === expected.host && url.pathname === expected.pathname;
   } catch { return false; }
 }
+
+const isLauncherUrl = (value) => isExtensionPage(value, 'newtab.html');
 
 function isLauncherTab(tab) {
   // Chrome exposes a real overridden new tab as chrome://newtab/ in tabs,
@@ -227,7 +229,7 @@ function sendToDocument(tabId, message, timeoutMs) {
   let timer;
   // Single-service delivery replaces the launcher, so it has no status polls
   // to keep the worker active while the provider handles a slow upload.
-  const keepAlive = message.action === 'submit-prompt' ? setInterval(() => {
+  const keepAlive = message.action !== 'ping' ? setInterval(() => {
     void chrome.runtime.getPlatformInfo().catch(() => {});
   }, 20000) : null;
   return Promise.race([
@@ -241,6 +243,21 @@ function sendToDocument(tabId, message, timeoutMs) {
   });
 }
 
+// Wait until a fresh chat page is loaded and its content script answers.
+async function waitForDestination(siteId, tabId, url, navigation = {}) {
+  const initialPage = await waitForTabComplete(tabId);
+  if (!RelaySites.isFreshDestination(siteId, url, initialPage.url)) {
+    throw new Error('The destination page changed before sending.');
+  }
+  navigation.url = initialPage.url;
+  const expectedDocument = await waitForContentScript(tabId, siteId);
+  const loaded = await chrome.tabs.get(tabId);
+  if (loaded.pendingUrl || loaded.url !== initialPage.url) {
+    throw new Error('The destination page changed before sending.');
+  }
+  return { expectedUrl: loaded.url, expectedDocument };
+}
+
 async function deliverToChatService(site, job, attachments, navigation, openTab) {
   let tabId;
   let mayHaveSubmitted = false;
@@ -249,18 +266,9 @@ async function deliverToChatService(site, job, attachments, navigation, openTab)
     const destination = await prepareNewChat(site, job, openTab);
     tabId = destination.tabId;
     if (!Number.isInteger(tabId)) throw new Error('Chrome did not return a usable tab.');
-    if (!job.multiple) navigation.url = destination.url;
+    navigation.url = destination.url;
     if (!await recordTarget(job, site.id, { tabId })) throw new Error('The launcher was closed before sending.');
-    const initialPage = await waitForTabComplete(tabId);
-    if (!RelaySites.isFreshDestination(site.id, destination.url, initialPage.url)) {
-      throw new Error('The destination page changed before sending.');
-    }
-    if (!job.multiple) navigation.url = initialPage.url;
-    const expectedDocument = await waitForContentScript(tabId, site.id);
-    const loaded = await chrome.tabs.get(tabId);
-    if (loaded.pendingUrl || loaded.url !== initialPage.url) {
-      throw new Error('The destination page changed before sending.');
-    }
+    const page = await waitForDestination(site.id, tabId, destination.url, navigation);
     if (!await recordTarget(job, site.id, { status: 'dispatched' }) || activeLauncherJobs.get(job.tabId) !== job) {
       throw new Error('The launcher was closed before sending.');
     }
@@ -269,8 +277,7 @@ async function deliverToChatService(site, job, attachments, navigation, openTab)
     const timeout = attachments.length ? 6 * 60 * 1000 : 75 * 1000;
     const response = await sendToDocument(tabId, {
       action: 'submit-prompt',
-      expectedUrl: loaded.url,
-      expectedDocument,
+      ...page,
       expiresAt: Date.now() + timeout,
       prompt: job.prompt,
       attachments,
@@ -285,6 +292,25 @@ async function deliverToChatService(site, job, attachments, navigation, openTab)
     console.error(`${LOG_PREFIX} ${site.name}:`, error);
     return { status: mayHaveSubmitted ? 'unconfirmed' : 'stopped', error: errorMessage(error), preserveDestination };
   }
+}
+
+// Run a delivery against the service's real page, stopping before Send. Keep
+// the tab open when something needs attention, such as a sign-in page.
+const CHECK_PROMPT = 'Relay check\n\nSecond paragraph\nLast line';
+
+async function checkService(siteId, windowId) {
+  const site = RelaySites.getSite(siteId);
+  if (!site) throw new Error('This service cannot be checked.');
+  const accountTab = site.preserveGoogleAccountPath ? await findFirstSiteTab(site, windowId) : null;
+  const url = RelaySites.getNewChatUrl(siteId, accountTab?.url);
+  const { id: tabId } = await createTab(url, windowId);
+  const page = await waitForDestination(siteId, tabId, url);
+  const timeout = 45 * 1000;
+  const response = await sendToDocument(tabId, {
+    action: 'check-prompt', ...page, expiresAt: Date.now() + timeout, prompt: CHECK_PROMPT,
+  }, timeout);
+  if (!response?.ok) throw new Error(response?.error || 'The page did not answer the check.');
+  await chrome.tabs.remove(tabId).catch(() => {});
 }
 
 // One session-only recovery record per launcher tab; no permanent prompt log.
@@ -503,6 +529,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     sendResponse(response);
   })().catch((error) => sendResponse({ accepted: false, error: errorMessage(error) }));
+  return true;
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.action !== 'check-service' || !isExtensionPage(sender?.url, 'options.html')) return false;
+  checkService(message.siteId, sender.tab?.windowId).then(
+    () => sendResponse({ ok: true }),
+    (error) => sendResponse({ ok: false, error: errorMessage(error) }),
+  );
   return true;
 });
 

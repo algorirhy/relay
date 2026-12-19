@@ -45,6 +45,7 @@ function createHarness(initialTabs, {
     created: [],
     updated: [],
     submitted: [],
+    checked: [],
     notifications: [],
     // Notification creates and clears, in order, as [action, id].
     notificationEvents: [],
@@ -59,7 +60,9 @@ function createHarness(initialTabs, {
   let nextToken = 1;
   let installedListener;
   let menuClickListener;
-  let runtimeMessageListener;
+  const runtimeMessageListeners = [];
+  // Like Chrome, offer each message to every listener.
+  const runtimeMessageListener = (...args) => runtimeMessageListeners.map((listener) => listener(...args)).includes(true);
   let actionClickListener;
   let commandListener;
   let tabRemovedListener;
@@ -104,9 +107,7 @@ function createHarness(initialTabs, {
       getURL: (path) => `chrome-extension://test/${path}`,
       async getPlatformInfo() { return {}; },
       onMessage: {
-        addListener(listener) {
-          runtimeMessageListener = listener;
-        },
+        addListener(listener) { runtimeMessageListeners.push(listener); },
       },
     },
     action: {
@@ -189,6 +190,10 @@ function createHarness(initialTabs, {
           const documentToken = tab.documentToken || 'document';
           afterPing(tab);
           return { ok: true, siteId, documentToken };
+        }
+        if (message.action === 'check-prompt') {
+          records.checked.push({ tabId, prompt: message.prompt });
+          return stopSubmitFor.includes(siteIdFromUrl(tab.url)) ? { ok: false, error: 'Composer unavailable' } : { ok: true, method: 'check' };
         }
         if (message.action === 'submit-prompt') {
           if (message.expectedDocument !== (tab.documentToken || 'document')) return { ok: false, submitted: false, error: 'Document changed' };
@@ -920,4 +925,35 @@ test('Ask with Relay opens a launcher next to the page with the selection in ses
   h.menuClickListener({ menuItemId: 'other', selectionText: 'text' }, { id: 7, windowId: 3, index: 4 });
   await new Promise(setImmediate);
   assert.equal(h.records.created.length, 1);
+});
+
+const optionsPage = { url: 'chrome-extension://test/options.html', tab: { id: 1, windowId: 4 } };
+
+test('a service check fills a fresh background tab without submitting, then closes it', async () => {
+  const h = createHarness([{ id: 5, windowId: 4, url: 'https://gemini.google.com/u/2/app/abc' }]);
+  assert.equal((await h.request({ action: 'check-service', siteId: 'gemini' }, optionsPage)).ok, true);
+  assert.deepEqual(h.records.created.map(({ url, active, windowId }) => [url, active, windowId]), [['https://gemini.google.com/u/2/app', false, 4]]);
+  assert.match(h.records.checked[0].prompt, /\n\n/, 'The check must cover blank lines');
+  assert.deepEqual(h.records.submitted, []);
+  assert.deepEqual(h.records.removed, [h.records.created[0].id]);
+});
+
+test('a service check that needs attention reports why and keeps its tab open', async () => {
+  const stopped = createHarness([], { stopSubmitFor: ['claude'] });
+  const result = await stopped.request({ action: 'check-service', siteId: 'claude' }, optionsPage);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'Composer unavailable');
+  assert.deepEqual(stopped.records.removed, []);
+
+  const signedOut = createHarness([], { afterNavigate: (tab) => { tab.url = 'https://claude.ai/login'; } });
+  assert.equal((await signedOut.request({ action: 'check-service', siteId: 'claude' }, optionsPage)).ok, false);
+  assert.deepEqual(signedOut.records.checked, []);
+  assert.deepEqual(signedOut.records.removed, []);
+});
+
+test('only the options page can start a service check, and only for a chat service', async () => {
+  const h = createHarness([]);
+  assert.equal(h.runtimeMessageListener({ action: 'check-service', siteId: 'claude' }, { url: 'https://claude.ai/new', tab: { id: 2 } }, () => {}), false);
+  assert.equal((await h.request({ action: 'check-service', siteId: 'google' }, optionsPage)).ok, false);
+  assert.deepEqual(h.records.created, []);
 });

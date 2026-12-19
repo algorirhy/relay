@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createOptions({ platform = 'MacIntel', commands = [], openFails = false } = {}) {
+async function createOptions({ platform = 'MacIntel', commands = [], openFails = false, layout = null, checkResults = {} } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName.toUpperCase();
@@ -38,16 +38,23 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
     focus() {}
   }
 
-  const elements = Object.fromEntries(['service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts', 'shortcuts-status']
+  const elements = Object.fromEntries(['service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts', 'shortcuts-status', 'check-list', 'check-services', 'check-status']
     .map((id) => [id, new Element()]));
   const window = new Element('window');
   const opened = [];
+  const checked = [];
   const context = vm.createContext({
     navigator: { platform },
     window,
     document: { getElementById: (id) => elements[id], createElement: (tagName) => new Element(tagName) },
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    localStorage: { getItem: () => layout && JSON.stringify(layout), setItem() {}, removeItem() {} },
     chrome: {
+      runtime: { sendMessage: async (message) => {
+        checked.push(message.siteId);
+        const result = checkResults[message.siteId] ?? { ok: true };
+        if (result instanceof Error) throw result;
+        return result;
+      } },
       commands: { getAll: async () => commands },
       tabs: { create: async (properties) => {
         if (openFails) throw new Error('Cannot open this page');
@@ -62,7 +69,8 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
   await new Promise(setImmediate);
   const rows = () => elements['service-list'].children;
   const commandRows = () => elements['command-list'].children.map(({ children: [label, key] }) => [label.textContent, key.textContent, key.dataset.unset]);
-  return { elements, window, opened, rows, commandRows };
+  const checkRows = () => elements['check-list'].children.map(({ children: [name, result] }) => [name.textContent, result.textContent, result.dataset.state]);
+  return { elements, window, opened, checked, rows, commandRows, checkRows };
 }
 
 const shortcutOf = (row) => row.children.find((child) => child.className === 'service-shortcut').textContent;
@@ -111,4 +119,31 @@ test('Change shortcuts explains how to continue when Chrome cannot open its edit
   page.elements['edit-shortcuts'].emit('click');
   await new Promise(setImmediate);
   assert.match(page.elements['shortcuts-status'].textContent, /chrome:\/\/extensions\/shortcuts/);
+});
+
+test('Check services reports each visible chat service in launcher order', async () => {
+  const page = await createOptions({
+    layout: { order: ['claude', 'google', 'gemini', 'chatgpt'], hidden: ['grok', 'deepseek', 'doubao'] },
+    checkResults: { gemini: { ok: false, error: 'Could not find the Gemini message input.' }, chatgpt: new Error('Worker stopped') },
+  });
+  page.elements['check-services'].emit('click');
+  assert.equal(page.elements['check-services'].disabled, true);
+  assert.equal(page.checkRows()[0][1], 'Checking…');
+  await new Promise(setImmediate);
+  assert.deepEqual(page.checked, ['claude', 'gemini', 'chatgpt']);
+  assert.deepEqual(page.checkRows(), [
+    ['Claude', 'Ready', 'ready'],
+    ['Gemini', 'Could not find the Gemini message input.', 'failed'],
+    ['ChatGPT', 'Worker stopped', 'failed'],
+  ]);
+  assert.match(page.elements['check-status'].textContent, /^1 of 3 ready/);
+  assert.equal(page.elements['check-services'].disabled, false);
+});
+
+test('Check services explains itself when only Google is shown', async () => {
+  const page = await createOptions({ layout: { order: [], hidden: ['chatgpt', 'claude', 'gemini', 'grok', 'deepseek', 'doubao'] } });
+  page.elements['check-services'].emit('click');
+  await new Promise(setImmediate);
+  assert.deepEqual(page.checked, []);
+  assert.match(page.elements['check-status'].textContent, /No chat services/);
 });

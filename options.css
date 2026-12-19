@@ -25,4 +25,5 @@
 .command-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 13px; }
 .command-row:first-child { border-top: 0; }
 .command-row kbd { color: var(--text); font-family: inherit; white-space: nowrap; }
-.command-row kbd[data-unset="true"] { color: var(--error); }
+.command-row kbd[data-unset="true"], .check-result[data-state="failed"] { color: var(--error); }
+.check-result { color: var(--muted); text-align: right; }

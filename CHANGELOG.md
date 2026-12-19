@@ -10,10 +10,10 @@
 - Restore attachments from the running worker when returning to Relay after a failed single-service send.
 - Fix a submission-check crash while waiting for Google AI Mode or text-only chat Send controls to become enabled.
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
-- Preserve paragraph and hard line breaks when verifying Grok and other ProseMirror drafts, so multiline prompts are not rejected because of rendered paragraph spacing.
+- Verify filled prompts by their words and line boundaries instead of their exact spacing. Editors add different spacing between paragraphs, so Gemini, Grok, Doubao and other rich editors could reject any multiline prompt ("did not accept the prompt") although the text was already in place.
+- Confirm a multiline message when the site adds its own label around it, such as "You said".
 - Fix Gemini stopping after attaching files ("did not retain the selected files") when its uploader clears the file input after reading it. Relay now checks the file assignment before the site handles it and relies on the composer preview to confirm the upload.
-- Fix Gemini stopping before Send ("did not accept the prompt") for any prompt with a line break. Relay now verifies Gemini drafts by their real line breaks too.
-- Handle Doubao uploads and submission in one request. Give Doubao attachments the same upload and confirmation time as the other services, and verify multiline Doubao drafts by their real line breaks.
+- Handle Doubao uploads and submission in one request. Give Doubao attachments the same upload and confirmation time as the other services.
 - Recover a missing launcher acknowledgement using the existing job. Clear the draft when all destinations succeed.
 - Ignore Enter in the launcher while a navigation away is loading. A second Enter after typing a URL in the address bar no longer opens the selected service.
 - Keep a pending delivery locked while Relay cannot read its status, instead of offering a retry that the worker would reject.
@@ -27,6 +27,7 @@
 - Open multi-service destinations in launcher order inside a `Relay Group` tab group named with the send time. Retries after a result that needs attention join the same group.
 - Switch to the first tab of a multi-service send, and close the launcher once every service confirms delivery. A launcher with results that need attention stays open in the background, and its notification brings it back. Starting a new send clears any earlier failure notification from that launcher, so a repeated failure alerts again. Closing the launcher during a multi-service send no longer cancels the remaining services, including Gemini. **Open** shows a service's tab even after it moves to a sign-in page or while it is still loading.
 - Add an options page (also reachable from the launcher's top-right gear button) to reorder and hide services. `Alt / Option + number` follows the visible order, and a shorter row stays centered above the composer.
+- Add **Check services** to the options page. It fills a test text on each visible chat service's real page and clears it without sending, so a site change shows up before it stops a delivery.
 - Add **Ask with Relay** to the selected-text menu. It opens a launcher with the text filled in and does not send until you press Enter.
 
 ### Shortcuts

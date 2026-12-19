@@ -40,6 +40,12 @@ Select text on any page, right-click, and choose **Ask with Relay**. Relay opens
 
 Click the gear button in the top-right corner of Relay, open options from `chrome://extensions` (**Details** → **Extension options**), or right-click the toolbar icon. Drag services or use the arrow buttons to reorder them, and clear **Show** to hide a service you don't use. `Alt / Option + number` follows the visible order, and **Restore defaults** brings back all seven in their original order. Changes apply to open launchers immediately.
 
+## Check that services still work
+
+Chat sites change their pages, which can stop Relay from filling or sending a prompt. In Relay's options, click **Check services** to test every chat service shown in the launcher. Relay opens a new chat on each one, types a short test text, makes sure Send is available, and clears the text without sending it.
+
+**Ready** means a text prompt should go through, and the tab closes. Otherwise the tab stays open so you can see why, for example a sign-in page or a security check. File uploads are not tested.
+
 ## Attachments
 
 Click **Attach**, drop files onto the composer, or paste an image. Relay allows up to **5 files**, **10 MB per file** and **20 MB total**. Supported formats depend on the provider, and the chat services accept file-only drafts when their site supports it.
