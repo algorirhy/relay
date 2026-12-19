@@ -12,6 +12,8 @@
       name: 'ChatGPT',
       hosts: ['chatgpt.com'],
       newChatUrl: 'https://chatgpt.com/',
+      // Background tabs show no upload progress, only a preview without a name.
+      uploadingSelectors: ['img[alt=""][src^="blob:"]'],
       newChatSelectors: [
         'a[data-testid="create-new-chat-button"]',
         'button[data-testid="create-new-chat-button"]',
@@ -164,6 +166,7 @@
         matchDeleteLabel: true,
       },
       newChatUrl: 'https://chat.deepseek.com/',
+      previewsOutsideSendRow: true,
       newChatSelectors: [
         '[data-testid="new-chat"]',
         '[class*="new-chat"]',
@@ -246,6 +249,7 @@
     sendSelectors: freezeList(site.sendSelectors),
     attachmentButtonSelectors: freezeList(site.attachmentButtonSelectors || []),
     attachmentButtonTexts: freezeList(site.attachmentButtonTexts || []),
+    uploadingSelectors: freezeList(site.uploadingSelectors || []),
   }));
 
   const frozenSites = Object.freeze(sites);

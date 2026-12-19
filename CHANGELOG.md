@@ -11,6 +11,9 @@
 - Fix a submission-check crash while waiting for Google AI Mode or text-only chat Send controls to become enabled.
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
 - Verify filled prompts by their words and line boundaries instead of their exact spacing. Editors add different spacing between paragraphs, so Gemini, Grok, Doubao and other rich editors could reject any multiline prompt ("did not accept the prompt") although the text was already in place.
+- Fix sends with files stopping before submission on Grok, ChatGPT, DeepSeek and Doubao ("did not show all requested files ready") although the files were attached. Relay now recognizes previews that change during the upload, files shown only by name, and previews outside the Send row.
+- Keep sending when a site dialog covers the page after an upload, such as ChatGPT's notice that its file storage is full.
+- Confirm Google AI Mode messages in its current page layout.
 - Confirm a multiline message when the site adds its own label around it, such as "You said".
 - Fix Gemini stopping after attaching files ("did not retain the selected files") when its uploader clears the file input after reading it. Relay now checks the file assignment before the site handles it and relies on the composer preview to confirm the upload.
 - Handle Doubao uploads and submission in one request. Give Doubao attachments the same upload and confirmation time as the other services.

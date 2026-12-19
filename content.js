@@ -36,7 +36,10 @@
     if (element.getAttribute('aria-disabled') === 'true') return false;
     if (element.getAttribute('data-disabled') === 'true') return false;
     if (element.classList.contains('ds-button--disabled')) return false;
-    return window.getComputedStyle(element).pointerEvents !== 'none';
+    // A site dialog can block the pointer for the whole page, such as ChatGPT's
+    // storage notice. That says nothing about this control.
+    return window.getComputedStyle(element).pointerEvents !== 'none' ||
+      window.getComputedStyle(document.body).pointerEvents === 'none';
   }
 
   function findVisibleElement(selectors, predicate = isVisible, root = document) {
@@ -417,15 +420,17 @@
     let container = editor.parentElement;
     for (let depth = 0; container && depth < 6; depth += 1, container = container.parentElement) {
       if (container === document.body) break;
-      if (findVisibleElement(site.sendSelectors, isVisible, container)) return container;
+      if (findVisibleElement(site.sendSelectors, isVisible, container)) {
+        return site.previewsOutsideSendRow ? container.parentElement : container;
+      }
     }
     return editor.closest('[data-testid="composer"], [data-composer], .input-area') || editor.parentElement;
   }
 
-  function attachmentsReady(composer, files) {
+  function attachmentsReady(site, composer, files) {
     const uploadArea = composer?.querySelector('[data-composer-attachments]') || composer;
     return RelayDrafts.attachmentsMatch(composer, files) && ![...uploadArea.querySelectorAll(
-      '[aria-busy="true"], [role="progressbar"]',
+      ['[aria-busy="true"], [role="progressbar"], [data-state="uploading"]', ...(site.uploadingSelectors || [])].join(', '),
     )].some(isVisible);
   }
 
@@ -435,7 +440,7 @@
       const editor = findVisibleElement(site.inputSelectors, isPromptEditor);
       if (editor) {
         RelayDrafts.requireEmptyText(editor, readEditorText);
-        if (attachmentsReady(composerRoot(site, editor), files)) return editor;
+        if (attachmentsReady(site, composerRoot(site, editor), files)) return editor;
       }
       await delay(150);
     }
@@ -455,7 +460,7 @@
       const composer = composerRoot(site, editor);
       const button = composer && findVisibleElement(site.sendSelectors, isEnabled, composer);
       if (!files.length && button) return button;
-      if (button && attachmentsReady(composer, files)) {
+      if (button && attachmentsReady(site, composer, files)) {
         if (readyButton !== button) {
           readyButton = button;
           readySince = Date.now();

@@ -2,16 +2,19 @@
 (() => {
   'use strict';
 
-  const mediaPreviews = 'img[src^="blob:"], img[src^="data:image/"]';
+  // Inline SVG images are icons and placeholders that sites draw themselves.
+  const mediaPreviews = 'img[src^="blob:"], img[src^="data:image/"]:not([src^="data:image/svg"])';
+  const imageName = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|bmp|tiff?|svg)$/i;
   const attachmentSelectors = [
     '[data-file-name], [data-filename]',
-    '[data-testid="attachment"], [data-testid*="attachment-preview" i], [data-testid*="file-preview" i]',
+    '[data-testid="attachment"], [data-testid="attachment-image-card"], [data-testid*="attachment-preview" i], [data-testid*="file-preview" i]',
     '[class*="image-container" i]',
     'button[data-testid*="remove-attachment" i], button[aria-label^="Remove file" i], button[aria-label^="Remove attachment" i], button[aria-label*="ファイルを削除"], button[aria-label*="移除附件"]',
   ];
   const messageSelectors = [
     '[data-message-author-role="user"]', '[data-testid*="user-message" i]',
     'user-query', '.user-query', '[class*="user-message" i]', '[class*="userMessage"]',
+    '[data-xid="aim-mars-turn-root"]', // Google AI Mode: one question with its answer.
   ];
 
   const normalize = (text) => text.trim().replace(/\s+/g, ' ');
@@ -23,7 +26,11 @@
   }
 
   function attachmentSnapshot(root) {
-    const groups = [...attachmentSelectors, mediaPreviews].map((selector) => [...(root?.querySelectorAll(selector) || [])]);
+    const find = (selector) => [...(root?.querySelectorAll(selector) || [])];
+    // A site may replace the local preview with its own URL once the upload
+    // ends, so also recognize images labeled with a file name.
+    const images = [find(mediaPreviews), find('img[alt]').filter((image) => imageName.test(image.getAttribute('alt')))];
+    const groups = [...attachmentSelectors.map(find), ...images];
     const previews = [...new Set(groups.flat())];
     const fileNames = previews.flatMap((element) => [
       element.getAttribute('data-file-name'), element.getAttribute('data-filename'),
@@ -31,18 +38,37 @@
     const labels = new Set([...fileNames, ...previews.flatMap((element) => [
       element.textContent, element.getAttribute('title'), element.getAttribute('aria-label'), element.getAttribute('alt'),
     ]).filter(Boolean)]);
-    return { count: Math.max(...groups.map((group) => group.length)), images: groups.at(-1).length, labels, fileNames };
+    const largest = (lists) => Math.max(...lists.map((list) => list.length));
+    return { count: largest(groups), images: largest(images), labels, fileNames };
+  }
+
+  // Some file cards have no attribute to select, only the file name as text.
+  function showsFileName(root, name) {
+    return [...(root?.querySelectorAll('*') || [])].some((element) => (
+      !element.childElementCount && element.textContent.trim() === name &&
+      !element.closest('textarea, [contenteditable="true"]')
+    ));
   }
 
   function attachmentsMatch(root, files) {
     const { count, images, labels, fileNames } = attachmentSnapshot(root);
     if (!files.length) return count === 0;
-    if (count !== files.length) return false;
+    if (count > files.length) return false;
     if (fileNames.some((name) => !files.some((file) => file.name === name))) return false;
     const names = new Set([...labels].flatMap((label) => label.split('\n')
       .map((line) => line.trim().replace(/^remove (?:file|attachment)[: ]+/i, ''))));
-    return files.every(({ name }) => names.has(name)) ||
-      (images === count && files.every(({ type }) => type.startsWith('image/')));
+    // A site may convert an image and change its extension, such as PNG to WebP.
+    const stem = (name) => name.replace(imageName, '');
+    const imageStems = new Set([...names].filter((name) => imageName.test(name)).map(stem));
+    const isImage = ({ type }) => type.startsWith('image/');
+    // With images only, unnamed previews can be counted. In a mixed batch a
+    // preview may be a document's thumbnail, so every file must be named.
+    if (count === files.length && images === count && files.every(isImage)) return true;
+    const isShown = (file) => names.has(file.name) ||
+      (isImage(file) ? imageStems.has(stem(file.name)) : showsFileName(root, file.name));
+    // Names that repeat cannot prove that each file arrived.
+    const distinct = new Set(files.map((file) => isImage(file) ? stem(file.name) : file.name)).size === files.length;
+    return (count === files.length || distinct) && files.every(isShown);
   }
 
   function requireEmptyAttachments(root) {

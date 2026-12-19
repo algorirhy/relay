@@ -17,6 +17,7 @@ function createHarness({
   execCommandWorks = true, uploadDuration = 0, confirmationDelay = 0, navigateWhileUploading = false,
   sendReadyAfter = 0, focusSendOnClick = false, inputEventOnClick, delayPromptRender = false,
   keepPromptOnConfirm = false, initialAttachments = [], showUploads = true,
+  pageBlockedByDialog = false, sendBlocked = false, uploadingSelectors = [], previewsOutsideSendRow = false,
 } = {}) {
   let clock = 0;
   let clickCount = 0;
@@ -59,7 +60,8 @@ function createHarness({
     getBoundingClientRect() { return { bottom: 100 }; }
     getClientRects() { return [{}]; }
     matches() { return false; }
-    closest(selector) { return selector === 'form' ? composer : null; }
+    get parentElement() { return previewsOutsideSendRow ? sendRow : null; }
+    closest(selector) { return selector === 'form' && !previewsOutsideSendRow ? composer : null; }
     focus() { document.activeElement = this; }
     addEventListener(event, listener) { this.listeners.set(event, listener); }
     removeEventListener(event) { this.listeners.delete(event); }
@@ -148,12 +150,18 @@ function createHarness({
     querySelector: () => null,
     querySelectorAll(selector) {
       if (selector === '#send') return [sendButton];
-      if (selector === '[aria-busy="true"], [role="progressbar"]') return clock < uploadReadyAt ? [uploadProgress] : [];
+      if (selector.split(', ').includes(uploadingSelectors[0] || '[role="progressbar"]')) return clock < uploadReadyAt ? [uploadProgress] : [];
       if (selector === '[data-file-name], [data-filename]') {
         return uploadedNames.map((name) => ({ textContent: name, getAttribute: () => null }));
       }
       return [];
     },
+  };
+  // DeepSeek's layout: no form, and previews one level above the Send button.
+  const sendRow = {
+    parentElement: composer,
+    querySelector: () => null,
+    querySelectorAll: (selector) => selector === '#send' ? [sendButton] : [],
   };
   sendButton.click = () => {
     clickCount += 1;
@@ -191,6 +199,8 @@ function createHarness({
     sendSelectors: ['#send'],
     attachmentButtonSelectors: [],
     attachmentButtonTexts: [],
+    uploadingSelectors,
+    previewsOutsideSendRow,
   };
 
   const document = {
@@ -221,12 +231,12 @@ function createHarness({
       href: google ? 'https://www.google.com/ai' : 'https://chatgpt.com/',
       origin: 'https://chatgpt.com',
     },
-    getComputedStyle() {
+    getComputedStyle(element) {
       return {
         display: 'block',
         visibility: 'visible',
         opacity: '1',
-        pointerEvents: 'auto',
+        pointerEvents: pageBlockedByDialog || (sendBlocked && element === sendButton) ? 'none' : 'auto',
       };
     },
     addEventListener() {},
@@ -571,6 +581,36 @@ test('Google AI Mode reports unavailable Send and clears only the inserted text'
   assert.equal(harness.clickCount(), 0);
   assert.equal(harness.prompt(), '');
   assert.deepEqual(harness.uploads, [['.png', ['example.png']]]);
+});
+
+const photo = { name: 'example.png', type: 'image/png', dataUrl: 'data:image/png;base64,YQ==' };
+
+test('a site dialog over the whole page does not stop a delivery that is ready', async () => {
+  const harness = createHarness({ acceptedFileTypes: ['.png'], pageBlockedByDialog: true });
+  const result = await harness.submit('What is in this image?', [photo]);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(harness.clickCount(), 1);
+});
+
+test('a Send button that ignores the pointer on its own still counts as disabled', async () => {
+  const harness = createHarness({ acceptedFileTypes: ['.png'], sendBlocked: true });
+  const result = await harness.submit('What is in this image?', [photo]);
+  assert.equal(result.ok, false);
+  assert.equal(harness.clickCount(), 0);
+});
+
+test('previews outside the row with the Send button are found', async () => {
+  const harness = createHarness({ acceptedFileTypes: ['.png'], previewsOutsideSendRow: true });
+  const result = await harness.submit('What is in this image?', [photo]);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(harness.clickCount(), 1);
+});
+
+test('a site-specific upload marker delays Send until the upload ends', async () => {
+  const harness = createHarness({ acceptedFileTypes: ['.png'], uploadingSelectors: ['.pending'], uploadDuration: 5000 });
+  const result = await harness.submit('What is in this image?', [photo]);
+  assert.equal(result.ok, true, result.error);
+  assert.ok(harness.clickTimes[0] >= 5000);
 });
 
 test('text-only chat waits for a temporarily disabled Send button', async () => {
