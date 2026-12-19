@@ -60,7 +60,7 @@ function createHarness({ clearsUpload = false, previewDelay = 0, proseMirror = f
         return { nodeName: 'P', childNodes: [text], firstChild: text };
       }) : [];
     }
-    matches(selector) { return selector === '.ProseMirror'; }
+    matches(selector) { return selector.split(', ').includes('.ProseMirror'); }
   }
 
   const root = new Element();

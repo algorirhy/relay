@@ -64,10 +64,10 @@
       return element.value;
     }
     const paragraphs = [...element.childNodes];
-    if (element.matches('.ProseMirror') && paragraphs.length &&
+    if (element.matches('.ProseMirror, .ql-editor') && paragraphs.length &&
         paragraphs.every((node) => node.nodeName === 'P')) {
-      // Plain multiline ProseMirror drafts use paragraphs. Chromium's innerText adds
-      // extra paragraph spacing, so serialize the draft's actual line breaks.
+      // Plain multiline ProseMirror and Quill (Gemini) drafts use paragraphs. Chromium's
+      // innerText adds extra paragraph spacing, so serialize the draft's actual line breaks.
       const readInline = (node) => {
         if (node.nodeType === 3) return node.textContent;
         if (node.nodeName === 'BR') {

@@ -13,7 +13,7 @@ const draftsSource = fs.readFileSync(path.resolve(__dirname, '..', 'drafts.js'),
 
 function createHarness({
   confirmOnClick = 1, acceptedFileTypes = [], initialPrompt = '', changedOnClick, editedOnClick,
-  navigateOnUpload, google = false, leaveAiModeOnSend = false, richText = false,
+  navigateOnUpload, google = false, leaveAiModeOnSend = false, richText = false, editorClass = 'ProseMirror',
   execCommandWorks = true, uploadDuration = 0, confirmationDelay = 0, navigateWhileUploading = false,
   sendReadyAfter = 0, focusSendOnClick = false, inputEventOnClick, delayPromptRender = false,
   keepPromptOnConfirm = false, initialAttachments = [], showUploads = true,
@@ -121,11 +121,11 @@ function createHarness({
       this.value = '';
     }
 
-    matches(selector) { return selector === '.ProseMirror'; }
+    matches(selector) { return selector.split(', ').includes(`.${editorClass}`); }
     focus() { super.focus(); selectedEditor = this; }
     replaceChildren(fragment) { this.childNodes = fragment.childNodes; }
     get innerText() {
-      // Chromium adds paragraph separators to the text exposed by Grok's editor.
+      // Chromium adds paragraph separators to the text exposed by Grok's and Gemini's editors.
       return this.childNodes.map((node) => node.textContent || '\n').join('\n\n');
     }
     get value() { return this.childNodes.map((node) => node.textContent).join('\n'); }
@@ -316,6 +316,18 @@ test('rich-text delivery preserves links and blank lines across consecutive send
   for (const prompt of prompts) assert.equal((await harness.submit(prompt)).ok, true);
   assert.deepEqual(harness.sentPrompts, prompts);
   assert.equal(harness.clickCount(), 2);
+});
+
+test('Gemini Quill delivery verifies multiline prompts by their real line breaks', async () => {
+  for (const execCommandWorks of [true, false]) {
+    const harness = createHarness({ richText: true, editorClass: 'ql-editor', execCommandWorks });
+    for (const prompt of ['One line', 'First\nSecond', 'First\n\nSecond\n\n\nLast']) {
+      const result = await harness.submit(prompt);
+      assert.equal(result.ok, true, result.error);
+      assert.equal(harness.sentPrompts.at(-1), prompt);
+    }
+    assert.equal(harness.clickCount(), 3);
+  }
 });
 
 test('rich-text fallback preserves multiple consecutive blank paragraphs', async () => {

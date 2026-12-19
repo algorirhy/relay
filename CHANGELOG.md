@@ -12,6 +12,7 @@
 - Wait for upload progress and stable Send controls, and allow up to two minutes for attachment submission confirmation.
 - Preserve paragraph and hard line breaks when verifying Grok and other ProseMirror drafts, so multiline prompts are not rejected because of rendered paragraph spacing.
 - Fix Gemini stopping after attaching files ("did not retain the selected files") when its uploader clears the file input after reading it. Relay now checks the file assignment before the site handles it and relies on the composer preview to confirm the upload.
+- Fix Gemini stopping before Send ("did not accept the prompt") for any prompt with a line break. Relay now verifies Gemini drafts by their real line breaks too.
 - Handle Doubao uploads and submission in one request. Give Doubao attachments the same upload and confirmation time as the other services, and verify multiline Doubao drafts by their real line breaks.
 - Recover a missing launcher acknowledgement using the existing job. Clear the draft when all destinations succeed.
 - Ignore Enter in the launcher while a navigation away is loading. A second Enter after typing a URL in the address bar no longer opens the selected service.
