@@ -39,6 +39,17 @@
         </div>
       </section>
 
+      <section aria-labelledby="log-heading">
+        <h2 id="log-heading">Delivery log</h2>
+        <p class="options-description">Relay keeps the last 50 deliveries on this device to help explain a wrong result. The log holds times, page state and errors, without your prompts, file names or conversation links. Copy the log for the full details.</p>
+        <ul id="log-list" class="command-list" aria-labelledby="log-heading" hidden></ul>
+        <div class="options-footer">
+          <button id="copy-log" class="secondary-action" type="button">Copy log</button>
+          <button id="clear-log" class="secondary-action" type="button">Clear log</button>
+          <p id="log-status" class="save-status" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+
       <section aria-labelledby="shortcuts-heading">
         <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
         <p class="options-description">Chrome assigns these. A shortcut shows <strong>Not set</strong> when Chrome or another extension already uses its keys, or when you cleared it.</p>

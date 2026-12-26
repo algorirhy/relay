@@ -269,6 +269,14 @@ async function deliverToChatService(site, job, attachments, navigation, openTab)
   let tabId;
   let mayHaveSubmitted = false;
   let preserveDestination = false;
+  let sentAt;
+  let trace;
+  const startedAt = Date.now();
+  const finish = (outcome) => {
+    void describeDelivery(site, job, attachments, startedAt, outcome, { tabId, sentAt, trace }).then(logDelivery)
+      .catch((error) => console.error(`${LOG_PREFIX} Could not describe a delivery:`, error));
+    return outcome;
+  };
   try {
     const destination = await prepareNewChat(site, job, openTab);
     tabId = destination.tabId;
@@ -280,6 +288,7 @@ async function deliverToChatService(site, job, attachments, navigation, openTab)
       throw new Error('The launcher was closed before sending.');
     }
     mayHaveSubmitted = true;
+    sentAt = Date.now();
     // Leave time for site-specific upload and confirmation checks.
     const timeout = attachments.length ? 6 * 60 * 1000 : 75 * 1000;
     const response = await sendToDocument(tabId, {
@@ -289,16 +298,58 @@ async function deliverToChatService(site, job, attachments, navigation, openTab)
       prompt: job.prompt,
       attachments,
     }, timeout);
+    trace = response?.trace;
     if (!response?.ok) {
       if (response?.submitted === false) mayHaveSubmitted = false;
       preserveDestination = Boolean(response?.preserveDestination);
       throw new Error(response?.error || 'The site did not confirm submission.');
     }
-    return { status: 'confirmed', method: response.method };
+    return finish({ status: 'confirmed', method: response.method });
   } catch (error) {
     console.error(`${LOG_PREFIX} ${site.name}:`, error);
-    return { status: mayHaveSubmitted ? 'unconfirmed' : 'stopped', error: errorMessage(error), preserveDestination };
+    return finish({ status: mayHaveSubmitted ? 'unconfirmed' : 'stopped', error: errorMessage(error), preserveDestination });
   }
+}
+
+// Keep the last deliveries on this device so a wrong or missing result can be
+// explained later. Entries hold timings and page state only: no prompt, file
+// names, conversation addresses, or replies.
+const DELIVERY_LOG_LIMIT = 50;
+
+async function logDelivery(entry) {
+  const key = RelaySites.deliveryLogKey;
+  try {
+    await runSerially(launcherRecordQueue, key, async () => {
+      const entries = (await chrome.storage.local.get(key))[key];
+      const kept = Array.isArray(entries) ? entries.slice(1 - DELIVERY_LOG_LIMIT) : [];
+      await chrome.storage.local.set({ [key]: [...kept, entry] });
+    });
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not save the delivery log:`, error);
+  }
+}
+
+async function describeDelivery(site, job, attachments, startedAt, outcome, { tabId, sentAt, trace }) {
+  const tab = Number.isInteger(tabId) ? await chrome.tabs.get(tabId).catch(() => null) : null;
+  // Some errors name a file.
+  const error = attachments.reduce((text, { name }) => name ? text.replaceAll(name, '[file]') : text, outcome.error || '');
+  return {
+    at: new Date(startedAt).toISOString(),
+    version: chrome.runtime.getManifest().version,
+    siteId: site.id,
+    name: site.name,
+    status: outcome.status,
+    ...(outcome.method ? { method: outcome.method } : {}),
+    ...(error ? { error } : {}),
+    multiple: job.multiple,
+    // Comparable with the message lengths in the trace.
+    promptLength: job.prompt.trim().replace(/\s+/g, ' ').length,
+    files: attachments.length,
+    pageReadyMs: sentAt ? sentAt - startedAt : null,
+    totalMs: Date.now() - startedAt,
+    tab: tab ? { page: RelaySites.describeUrl(tab.url), status: tab.status, active: tab.active } : 'closed',
+    trace: trace || [],
+  };
 }
 
 // Run a delivery against the service's real page, stopping before Send. Keep

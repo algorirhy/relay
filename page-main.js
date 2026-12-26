@@ -407,7 +407,7 @@
         }
         await delay(100);
       }
-      throw new Error('Doubao did not show the submitted message. Check the destination before retrying.');
+      throw new Error('Doubao did not show the submitted message in time.');
     });
   }
 

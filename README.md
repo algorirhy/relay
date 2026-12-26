@@ -44,6 +44,8 @@ Click the gear button in the top-right corner of Relay, open options from `chrom
 
 Chat sites change their pages, which can stop Relay from filling or sending a prompt. In Relay's options, click **Check services** to test every chat service shown in the launcher. Relay opens a new chat on each one, types a short test text, makes sure Send is available, and clears the text without sending it. The check does not upload files.
 
+If a delivery result looks wrong, **Delivery log** on the same page shows recent results and copies the details for a bug report. It does not contain your prompts.
+
 **Ready** means a text prompt should go through, and the tab closes. Otherwise the tab stays open so you can see why, for example a sign-in page or a security check. File uploads are not tested.
 
 ## Attachments

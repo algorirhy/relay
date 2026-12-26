@@ -12,7 +12,7 @@ const attachmentSource = fs.readFileSync(path.resolve(__dirname, '..', 'attachme
 const draftsSource = fs.readFileSync(path.resolve(__dirname, '..', 'drafts.js'), 'utf8');
 const catalog = vm.createContext({ URL });
 vm.runInContext(fs.readFileSync(path.resolve(__dirname, '..', 'sites.js'), 'utf8'), catalog, { filename: 'sites.js' });
-const claudeInputSelectors = catalog.RelaySites.getSite('claude').inputSelectors;
+const { inputSelectors: claudeInputSelectors, backgroundConversation: claudeBackgroundConversation } = catalog.RelaySites.getSite('claude');
 
 function createHarness({
   confirmOnClick = 1, acceptedFileTypes = [], initialPrompt = '', changedOnClick, editedOnClick,
@@ -23,6 +23,7 @@ function createHarness({
   pageBlockedByDialog = false, sendBlocked = false, uploadingSelectors = [], previewsOutsideSendRow = false,
   sendsThroughForm = false, sendInForm = sendsThroughForm,
   staticComposerUntil = 0, inputSelectors = ['#editor'],
+  backgroundConversation, visibilityState = 'visible', startUrl, urlOnSend, rowsOnSend = 0,
 } = {}) {
   let clock = 0;
   let clickCount = 0;
@@ -200,6 +201,7 @@ function createHarness({
     sentPrompts.push(editor.value);
     if (focusSendOnClick) sendButton.focus();
     if (inputEventOnClick) editor.dispatchEvent(inputEventOnClick);
+    if (urlOnSend) window.location.href = urlOnSend;
     if (leaveAiModeOnSend) window.location.href = 'https://www.google.com/search';
     if (changedOnClick !== undefined) {
       editor.value = changedOnClick;
@@ -233,10 +235,12 @@ function createHarness({
     uploadingSelectors,
     previewsOutsideSendRow,
     sendsThroughForm,
+    backgroundConversation,
   };
 
   const document = {
     hasFocus: () => focusSendOnClick,
+    visibilityState,
     body: {
       get innerText() { return clickCount ? '' : uploads.flatMap(([, names]) => names).join(' '); },
     },
@@ -250,11 +254,14 @@ function createHarness({
         }
       }
       if (selector === '#send') return [sendButton];
+      if (selector === backgroundConversation?.message) return Array(clickCount ? rowsOnSend : 0).fill({});
       if (selector === 'input[type="file"]') return fileInputs;
       if (selector === '[data-message-author-role="user"]') return messages;
       return [];
     },
+    readyState: 'complete',
     addEventListener() {},
+    removeEventListener() {},
     createDocumentFragment: () => new RichNode('#fragment'),
     createElement: (tag) => new RichNode(tag.toUpperCase()),
     createRange: () => ({ selectNodeContents() {} }),
@@ -267,7 +274,7 @@ function createHarness({
 
   const window = {
     location: {
-      href: google ? 'https://www.google.com/ai' : 'https://chatgpt.com/',
+      href: startUrl || (google ? 'https://www.google.com/ai' : 'https://chatgpt.com/'),
       origin: 'https://chatgpt.com',
     },
     getComputedStyle(element) {
@@ -302,6 +309,7 @@ function createHarness({
 
   const context = vm.createContext({
     RelaySites: {
+      describeUrl: catalog.RelaySites.describeUrl,
       google: site,
       findSiteByUrl: () => google ? null : site,
       isGoogleAiPage: (url) => url === 'https://www.google.com/ai',
@@ -313,6 +321,7 @@ function createHarness({
     navigator: { platform: 'MacIntel' },
     HTMLTextAreaElement: FakeTextArea,
     HTMLInputElement: FakeInput,
+    URL,
     File,
     atob,
     DataTransfer: class {
@@ -455,6 +464,60 @@ test('a slow text submission confirms without a second click', async () => {
   assert.equal(response.method, 'button');
   assert.equal(harness.clickCount(), 1);
 });
+
+// In a hidden tab Claude never renders the sent prompt, only the last message.
+const claudeInBackground = {
+  confirmOnClick: Infinity,
+  backgroundConversation: claudeBackgroundConversation,
+  visibilityState: 'hidden',
+  startUrl: 'https://claude.ai/new',
+  urlOnSend: 'https://claude.ai/chat/01234567-89ab-4cde-8f01-23456789abcd',
+  rowsOnSend: 1,
+};
+
+test('Claude in a background tab confirms once the new chat becomes a conversation', async () => {
+  const harness = createHarness(claudeInBackground);
+  const response = await harness.submit('这个问题发出去了吗？');
+  assert.equal(response.ok, true);
+  assert.equal(response.method, 'background-conversation');
+  assert.equal(harness.clickCount(), 1);
+});
+
+test('a delivery returns a timeline that explains an unconfirmed send without its text', async () => {
+  const harness = createHarness({ ...claudeInBackground, rowsOnSend: 0 });
+  const response = await harness.submit('secret question');
+  const trace = JSON.parse(JSON.stringify(response.trace));
+  assert.deepEqual(trace.map(({ event }) => event), ['started', 'editor ready', 'prompt filled', 'send clicked', 'page changed', 'failed']);
+  const last = trace.at(-1);
+  assert.ok(last.ms >= 15000);
+  assert.deepEqual({ ...last, ms: 0 }, {
+    ms: 0, event: 'failed', visibility: 'hidden', page: 'claude.ai/chat/…', messages: 0, rows: 0,
+    messageLengths: [], editorLength: 'secret question'.length, send: 'enabled', readyState: 'complete',
+  });
+  assert.doesNotMatch(JSON.stringify(trace), /secret|01234567/);
+});
+
+test('the timeline shows the length of a message that did not match', async () => {
+  const harness = createHarness({ changedOnClick: 'Different text' });
+  const response = await harness.submit('Original');
+  assert.equal(response.ok, false);
+  assert.deepEqual([...response.trace.at(-1).messageLengths], ['Different text'.length]);
+});
+
+for (const [name, change] of [
+  ['the tab is visible, where the prompt itself must appear', { visibilityState: 'visible' }],
+  ['the conversation shows no message', { rowsOnSend: 0 }],
+  ['the page stays on the new chat', { urlOnSend: undefined }],
+  ['the page was already a conversation', { startUrl: claudeInBackground.urlOnSend }],
+]) {
+  test(`a Claude delivery stays unconfirmed when ${name}`, async () => {
+    const harness = createHarness({ ...claudeInBackground, ...change });
+    const response = await harness.submit('Check me');
+    assert.equal(response.ok, false);
+    assert.equal(response.submitted, true);
+    assert.equal(harness.clickCount(), 1);
+  });
+}
 
 test('a clicked but unconfirmed delivery leaves the original draft available for review', async () => {
   const harness = createHarness({ confirmOnClick: Infinity });

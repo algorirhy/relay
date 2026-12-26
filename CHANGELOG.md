@@ -14,6 +14,9 @@
 - Fix sends with files stopping before submission on Grok, ChatGPT, DeepSeek and Doubao ("did not show all requested files ready") although the files were attached. Relay now recognizes previews that change during the upload, files shown only by name, and previews outside the Send row.
 - Stop leaving the sent prompt in ChatGPT's new-chat composer. ChatGPT handled Relay's click twice and kept the second copy as a draft, which reappeared after deleting the conversation and could block the next send.
 - Fix Claude sometimes stopping before Send ("The message input changed before sending") when Relay filled the temporary input that Claude shows while its page loads. Relay now waits for the real editor.
+- Accept a Claude send in a background tab once the new chat turns into a conversation with messages. Claude can leave the sent prompt out of the page there, which could make Relay ask to check a delivery that succeeded.
+- Show why a delivery could not be confirmed next to the service name.
+- Add a **Delivery log** to the options page. It keeps the last 50 deliveries on this device with timings, page state and errors, without prompts, file names or conversation links, and can be copied or cleared.
 - Keep sending when a site dialog covers the page after an upload, such as ChatGPT's notice that its file storage is full.
 - Confirm sent messages in the current Google AI Mode, Doubao and DeepSeek page layouts, instead of waiting and then asking to check a delivery that succeeded.
 - Stop waiting for every last resource on a destination page. After 8 seconds, Relay continues once its script on the page answers, so one stalled request no longer ends in "Timed out while waiting for the page to load".

@@ -667,10 +667,74 @@
     return { ok: true, method };
   }
 
+  // Some sites leave the sent message out of the page while its tab is hidden.
+  // There, accept that the fresh chat became a conversation with messages. The
+  // user cannot have opened another conversation in a tab they are not viewing.
+  function openedConversationInBackground(site, startUrl) {
+    const { path, message } = site.backgroundConversation || {};
+    return Boolean(path) && document.visibilityState === 'hidden' &&
+      !path.test(new URL(startUrl).pathname) && path.test(new URL(window.location.href).pathname) &&
+      document.querySelectorAll(message).length > 0;
+  }
+
+  // Timeline of one delivery for the local log. It records what the page looked
+  // like, never the prompt, file names, or conversation address. A problem while
+  // recording must not affect the delivery.
+  function createTrace() {
+    const startedAt = Date.now();
+    const events = [];
+    let lastPage = '';
+    const describePage = () => {
+      const { message } = currentSite()?.backgroundConversation || {};
+      return {
+        page: RelaySites.describeUrl(window.location.href),
+        messages: RelayDrafts.messageLengths().length,
+        ...(message ? { rows: document.querySelectorAll(message).length } : {}),
+      };
+    };
+    const add = (event, facts) => {
+      events.push({ ms: Date.now() - startedAt, event, visibility: document.visibilityState, ...facts });
+    };
+    const safely = (record) => (...args) => {
+      try { record(...args); } catch { /* The log is best effort. */ }
+    };
+    const step = safely((event) => { if (events.length < 40) add(event); });
+    const onVisibility = () => step('visibility changed');
+    document.addEventListener('visibilitychange', onVisibility);
+    step('started');
+    return {
+      events,
+      step,
+      // Called on every check for the sent message; keeps only the changes.
+      watchPage: safely(() => {
+        const facts = describePage();
+        const key = JSON.stringify(facts);
+        if (key === lastPage || events.length >= 40) return;
+        lastPage = key;
+        add('page changed', facts);
+      }),
+      finish: safely((event) => {
+        document.removeEventListener('visibilitychange', onVisibility);
+        const site = currentSite();
+        const editor = site && findVisibleElement(site.inputSelectors, isPromptEditor);
+        const send = editor && findVisibleElement(site.sendSelectors, isVisible, composerRoot(site, editor));
+        add(event, {
+          ...describePage(),
+          messageLengths: RelayDrafts.messageLengths().slice(-5),
+          editorLength: editor ? readEditorText(editor).trim().length : null,
+          send: !send ? 'missing' : isEnabled(send) ? 'enabled' : 'disabled',
+          readyState: document.readyState,
+        });
+      }),
+    };
+  }
+
   async function fillAndSend(site, editor, prompt, files, url, delivery, readyTimeout) {
     const readyBy = Date.now() + readyTimeout;
     if (files.length) editor = await waitForUploadedEditor(site, url, files, readyBy);
+    delivery.trace.step('editor ready');
     const draft = await fillPrompt(editor, prompt, url);
+    delivery.trace.step('prompt filled');
     return RelayDrafts.withCleanup(() => draft, delivery, async () => {
       await delay(150);
       const send = await waitForSendButton(site, editor, url, files, readyBy);
@@ -696,14 +760,18 @@
       delivery.submitted = true;
       if (site.sendsThroughForm && send.type === 'submit' && send.form) send.form.requestSubmit(send);
       else send.click();
+      delivery.trace.step('send clicked');
 
       const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 15000);
       while (Date.now() < deadline) {
-        if ((site.id === 'google' ? RelaySites.isGoogleAiPage(window.location.href) : currentSite()?.id === site.id) &&
-            RelayDrafts.matchingMessageCount(prompt, files) > before) return 'button';
+        delivery.trace.watchPage();
+        if (site.id === 'google' ? RelaySites.isGoogleAiPage(window.location.href) : currentSite()?.id === site.id) {
+          if (RelayDrafts.matchingMessageCount(prompt, files) > before) return 'button';
+          if (openedConversationInBackground(site, url)) return 'background-conversation';
+        }
         await delay(100);
       }
-      throw new Error(`${site.name} did not show the submitted message. Check the destination before retrying.`);
+      throw new Error(`${site.name} did not show the submitted message in time.`);
     });
   }
 
@@ -771,15 +839,22 @@
     }
 
     if (message?.action === 'submit-prompt' || message?.action === 'check-prompt') {
-      const delivery = { submitted: false, preserveDestination: false, checkOnly: message.action === 'check-prompt' };
+      const trace = createTrace();
+      const delivery = { submitted: false, preserveDestination: false, checkOnly: message.action === 'check-prompt', trace };
       submitPrompt(message, delivery)
-        .then(sendResponse)
-        .catch((error) => sendResponse({
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-          submitted: error?.submitted ?? delivery.submitted,
-          preserveDestination: error?.preserveDestination === true || delivery.preserveDestination,
-        }));
+        .then((result) => {
+          trace.finish('confirmed');
+          return result;
+        }, (error) => {
+          trace.finish('failed');
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            submitted: error?.submitted ?? delivery.submitted,
+            preserveDestination: error?.preserveDestination === true || delivery.preserveDestination,
+          };
+        })
+        .then((response) => sendResponse({ ...response, trace: trace.events }));
       return true;
     }
 

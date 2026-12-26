@@ -195,6 +195,61 @@
     checkButton.disabled = false;
   });
 
+  const logList = document.getElementById('log-list');
+  const copyLogButton = document.getElementById('copy-log');
+  const clearLogButton = document.getElementById('clear-log');
+  const logStatus = document.getElementById('log-status');
+  const logKey = RelaySites.deliveryLogKey;
+  const statusLabels = { confirmed: 'Sent', stopped: 'Stopped', unconfirmed: 'Unconfirmed' };
+
+  async function readLog() {
+    const entries = (await chrome.storage.local.get(logKey))[logKey];
+    return Array.isArray(entries) ? entries : [];
+  }
+
+  async function renderLog() {
+    let entries = [];
+    try {
+      entries = await readLog();
+    } catch {
+      logStatus.textContent = 'Could not read the log.';
+    }
+    logList.hidden = !entries.length;
+    copyLogButton.disabled = clearLogButton.disabled = !entries.length;
+    // The copied log has every entry; the page shows the latest ones.
+    logList.replaceChildren(...entries.slice(-10).reverse().map(({ at, name, status, error }) => {
+      const item = document.createElement('li');
+      item.className = 'command-row';
+      const label = document.createElement('span');
+      label.textContent = `${new Date(at).toLocaleString()} · ${name}`;
+      const result = document.createElement('span');
+      result.className = 'check-result';
+      result.dataset.state = status === 'confirmed' ? 'ready' : 'failed';
+      result.textContent = [statusLabels[status] || status, error].filter(Boolean).join(': ');
+      item.append(label, result);
+      return item;
+    }));
+  }
+
+  copyLogButton.addEventListener('click', async () => {
+    try {
+      const report = { browser: navigator.userAgent, deliveries: await readLog() };
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      logStatus.textContent = 'Copied.';
+    } catch {
+      logStatus.textContent = 'Could not copy the log.';
+    }
+  });
+  clearLogButton.addEventListener('click', async () => {
+    try {
+      await chrome.storage.local.remove(logKey);
+      logStatus.textContent = 'Cleared.';
+    } catch {
+      logStatus.textContent = 'Could not clear the log.';
+    }
+    await renderLog();
+  });
+
   const shortcutsStatus = document.getElementById('shortcuts-status');
   document.getElementById('edit-shortcuts').addEventListener('click', () => {
     shortcutsStatus.textContent = '';
@@ -203,7 +258,10 @@
     });
   });
   // Coming back from Chrome's shortcut page shows the new assignment.
-  window.addEventListener('focus', () => { void renderCommands(); });
+  window.addEventListener('focus', () => {
+    void renderCommands();
+    void renderLog();
+  });
 
   resetButton.addEventListener('click', () => {
     try { localStorage.removeItem(storageKey); } catch { /* Nothing saved to remove. */ }
@@ -219,4 +277,5 @@
 
   render();
   void renderCommands();
+  void renderLog();
 })();

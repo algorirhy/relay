@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createOptions({ platform = 'MacIntel', commands = [], openFails = false, layout = null, checkResults = {} } = {}) {
+async function createOptions({ platform = 'MacIntel', commands = [], openFails = false, layout = null, checkResults = {}, log } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName.toUpperCase();
@@ -38,17 +38,20 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
     focus() {}
   }
 
-  const elements = Object.fromEntries(['service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts', 'shortcuts-status', 'check-list', 'check-services', 'check-status']
+  const elements = Object.fromEntries(['service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts', 'shortcuts-status', 'check-list', 'check-services', 'check-status', 'log-list', 'copy-log', 'clear-log', 'log-status']
     .map((id) => [id, new Element()]));
   const window = new Element('window');
   const opened = [];
   const checked = [];
+  const copied = [];
+  const local = log ? { 'delivery-log': log } : {};
   const context = vm.createContext({
-    navigator: { platform },
+    navigator: { platform, userAgent: 'Test browser', clipboard: { writeText: async (text) => { copied.push(text); } } },
     window,
     document: { getElementById: (id) => elements[id], createElement: (tagName) => new Element(tagName) },
     localStorage: { getItem: () => layout && JSON.stringify(layout), setItem() {}, removeItem() {} },
     chrome: {
+      storage: { local: { get: async (key) => ({ [key]: local[key] }), remove: async (key) => { delete local[key]; } } },
       runtime: { sendMessage: async (message) => {
         checked.push(message.siteId);
         const result = checkResults[message.siteId] ?? { ok: true };
@@ -70,7 +73,7 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
   const rows = () => elements['service-list'].children;
   const commandRows = () => elements['command-list'].children.map(({ children: [label, key] }) => [label.textContent, key.textContent, key.dataset.unset]);
   const checkRows = () => elements['check-list'].children.map(({ children: [name, result] }) => [name.textContent, result.textContent, result.dataset.state]);
-  return { elements, window, opened, checked, rows, commandRows, checkRows };
+  return { elements, window, opened, checked, copied, local, rows, commandRows, checkRows };
 }
 
 const shortcutOf = (row) => row.children.find((child) => child.className === 'service-shortcut').textContent;
@@ -146,4 +149,25 @@ test('Check services explains itself when only Google is shown', async () => {
   await new Promise(setImmediate);
   assert.deepEqual(page.checked, []);
   assert.match(page.elements['check-status'].textContent, /No chat services/);
+});
+
+test('the delivery log lists recent results first, copies every entry and can be cleared', async () => {
+  const log = Array.from({ length: 12 }, (_, index) => ({ at: '2026-12-26T14:43:00.000Z', name: `Service ${index}`, status: 'confirmed', trace: [] }));
+  log.push({ at: '2026-12-26T14:44:00.000Z', name: 'Claude', status: 'unconfirmed', error: 'No message appeared.', trace: [{ ms: 15000 }] });
+  const page = await createOptions({ log });
+  const rows = page.elements['log-list'].children;
+  assert.equal(rows.length, 10);
+  assert.match(rows[0].children[0].textContent, /Claude$/);
+  assert.equal(rows[0].children[1].textContent, 'Unconfirmed: No message appeared.');
+  assert.equal(rows[1].children[1].textContent, 'Sent');
+
+  page.elements['copy-log'].emit('click');
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(page.copied[0]), { browser: 'Test browser', deliveries: log });
+
+  page.elements['clear-log'].emit('click');
+  await new Promise(setImmediate);
+  assert.equal(page.local['delivery-log'], undefined);
+  assert.equal(page.elements['log-list'].hidden, true);
+  assert.equal(page.elements['copy-log'].disabled, true);
 });

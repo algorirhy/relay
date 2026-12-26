@@ -80,13 +80,23 @@
     throw error;
   }
 
+  const messageText = (message) => message.innerText || message.textContent || '';
+
+  function findMessages() {
+    return [...new Set(messageSelectors.flatMap((selector) => [...document.querySelectorAll(selector)]))];
+  }
+
+  // For the delivery log: how much text each message holds, never the text.
+  function messageLengths() {
+    return findMessages().map((message) => normalize(messageText(message)).length);
+  }
+
   function matchingMessageCount(prompt, files) {
     const lines = (text) => text.split('\n').map(normalize).filter(Boolean);
     const wanted = normalize(prompt);
     const wantedLines = lines(prompt).join('\n');
-    const messages = new Set(messageSelectors.flatMap((selector) => [...document.querySelectorAll(selector)]));
-    return [...messages].filter((message) => {
-      const text = message.innerText || message.textContent || '';
+    return findMessages().filter((message) => {
+      const text = messageText(message);
       // A site may put its own lines around the message, such as "You said".
       if (wanted && (normalize(text) === wanted || `\n${lines(text).join('\n')}\n`.includes(`\n${wantedLines}\n`))) return true;
       if (wanted || !files.length) return false;
@@ -182,6 +192,6 @@
   }
 
   globalThis.RelayDrafts = Object.freeze({
-    readEditorText, sameText, requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessageCount, trackInserted, finishCheck, withCleanup,
+    readEditorText, sameText, requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessageCount, messageLengths, trackInserted, finishCheck, withCleanup,
   });
 })();

@@ -326,7 +326,7 @@
       if (searchOpened) parts.push('Opened Google search.');
       if (sent.length) parts.push(`Sent to ${sent.join(', ')}.`);
       if (stopped.length) parts.push(`Stopped before submitting: ${stopped.map((item) => `${item.name} (${item.error})`).join('; ')}.`);
-      if (uncertain.length) parts.push(`Check delivery for ${uncertain.map((item) => item.name).join(', ')} before retrying.`);
+      if (uncertain.length) parts.push(`Check delivery before retrying: ${uncertain.map((item) => item.error ? `${item.name} (${item.error})` : item.name).join('; ')}.`);
       status.textContent = parts.join('\n');
       status.dataset.state = result.ok ? 'success' : 'error';
       copyButton.hidden = result.ok || !input.value.trim();

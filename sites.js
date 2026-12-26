@@ -58,6 +58,12 @@
         rowTrigger: 'button[aria-haspopup="menu"]',
         deleteItem: '[data-testid="delete-chat-trigger"]',
       },
+      // In a background tab Claude renders only the last message, which can
+      // leave the sent prompt out of the page.
+      backgroundConversation: {
+        path: /^\/chat\/[a-f\d-]+\/?$/i,
+        message: '[data-testid="transcript-row"]',
+      },
       newChatUrl: 'https://claude.ai/new',
       newChatSelectors: [
         'a[href="/new"]',
@@ -353,7 +359,20 @@
       /^\/u\/\d+\/app$/.test(actualPath));
   }
 
+  // Page address for the delivery log: which kind of page it is, without the
+  // conversation ID, account, or search terms.
+  function describeUrl(value) {
+    try {
+      const { host, pathname } = new URL(value);
+      return host + pathname.split('/').map((part) => !part || /^[a-z]{1,12}$/i.test(part) ? part : '…').join('/');
+    } catch {
+      return '';
+    }
+  }
+
   globalThis.RelaySites = Object.freeze({
+    deliveryLogKey: 'delivery-log',
+    describeUrl,
     sites: frozenSites,
     launcherServices,
     google,

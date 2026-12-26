@@ -51,6 +51,15 @@ test('Gemini new-chat URL preserves the existing Google account path', () => {
   );
 });
 
+test('page descriptions for the delivery log leave out IDs, accounts and search terms', () => {
+  const { describeUrl } = loadSiteCatalog();
+  assert.equal(describeUrl('https://claude.ai/chat/01234567-89ab-4cde-8f01-23456789abcd'), 'claude.ai/chat/…');
+  assert.equal(describeUrl('https://claude.ai/new'), 'claude.ai/new');
+  assert.equal(describeUrl('https://gemini.google.com/u/1/app/1a2b3c4d5e6f7a8b'), 'gemini.google.com/u/…/app/…');
+  assert.equal(describeUrl('https://www.google.com/search?udm=50&q=secret#x'), 'www.google.com/search');
+  assert.equal(describeUrl(undefined), '');
+});
+
 test('manifest loads shared config before the content script', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.name, 'Relay');

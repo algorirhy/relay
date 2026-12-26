@@ -32,6 +32,8 @@ function createHarness(initialTabs, {
   storageFails = false,
   failCreateFor = [],
   initialSession = {},
+  initialLocal = {},
+  localStorageFails = false,
   afterSubmit = () => {},
   afterPing = () => {},
   afterNavigate = () => {},
@@ -77,9 +79,16 @@ function createHarness(initialTabs, {
   }
 
   const session = JSON.parse(JSON.stringify(initialSession));
+  const local = JSON.parse(JSON.stringify(initialLocal));
   let completedLauncher = null;
   const chrome = {
-    storage: { session: {
+    storage: { local: {
+      async get(key) { return { [key]: local[key] }; },
+      async set(values) {
+        if (localStorageFails) throw new Error('Local storage unavailable');
+        Object.assign(local, JSON.parse(JSON.stringify(values)));
+      },
+    }, session: {
       async get(key) {
         const snapshot = session[key];
         await afterStorageRead(key);
@@ -108,6 +117,7 @@ function createHarness(initialTabs, {
       onInstalled: { addListener(listener) { installedListener = listener; } },
       getURL: (path) => `chrome-extension://test/${path}`,
       async getPlatformInfo() { return {}; },
+      getManifest: () => ({ version: '1.2.3' }),
       onMessage: {
         addListener(listener) { runtimeMessageListeners.push(listener); },
       },
@@ -258,7 +268,7 @@ function createHarness(initialTabs, {
     }
     assert.fail('Launcher delivery did not finish');
   }
-  return { records, request, waitForLauncher, session, groups, tabs, notificationClick: (id) => notificationClickListener(id), runtimeMessageListener, actionClickListener, commandListener, tabRemovedListener, installedListener, menuClickListener };
+  return { records, request, waitForLauncher, session, local, groups, tabs, notificationClick: (id) => notificationClickListener(id), runtimeMessageListener, actionClickListener, commandListener, tabRemovedListener, installedListener, menuClickListener };
 }
 
 // The user presses Enter in the launcher, so it starts as the active tab.
@@ -353,6 +363,39 @@ test('multi-service delivery isolates failures and leaves the launcher tab intac
   assert.equal(job.prompt, 'compare');
   assert.equal(h.records.created.length, 6);
   assert.equal(h.records.updated.some(update=>update.tabId===1), false);
+});
+
+test('the delivery log explains each result without the prompt, file names or conversation address', async () => {
+  const h = createHarness([launcherTab], {
+    failSubmitFor: ['claude'],
+    afterSubmit: (tab) => { if (tab.url.startsWith('https://claude.ai')) tab.url = 'https://claude.ai/chat/01234567-89ab'; },
+  });
+  await h.request({ action: 'launch-prompt', siteIds: ['gemini', 'claude'], multiple: true, prompt: 'my  secret' });
+  await h.waitForLauncher();
+  const entries = h.local['delivery-log'];
+  assert.deepEqual(entries.map(({ siteId, status }) => [siteId, status]).sort(), [['claude', 'unconfirmed'], ['gemini', 'confirmed']]);
+  const claude = entries.find(({ siteId }) => siteId === 'claude');
+  assert.match(claude.error, /Simulated site failure/);
+  assert.equal(claude.version, '1.2.3');
+  assert.equal(claude.promptLength, 'my secret'.length);
+  assert.equal(claude.tab.page, 'claude.ai/chat/…');
+  assert.equal(claude.tab.status, 'complete');
+  assert.doesNotMatch(JSON.stringify(entries), /secret|01234567/);
+});
+
+test('the delivery log keeps the latest 50 entries, and a full disk does not affect delivery', async () => {
+  const old = Array.from({ length: 50 }, (_, index) => ({ siteId: `old-${index}` }));
+  const message = { action: 'launch-prompt', siteIds: ['claude'], multiple: false, prompt: 'Hello' };
+  const h = createHarness([launcherTab], { initialLocal: { 'delivery-log': old } });
+  await h.request(message);
+  await h.waitForLauncher();
+  assert.equal(h.local['delivery-log'].length, 50);
+  assert.equal(h.local['delivery-log'][0].siteId, 'old-1');
+  assert.equal(h.local['delivery-log'].at(-1).siteId, 'claude');
+
+  const failing = createHarness([launcherTab], { localStorageFails: true });
+  await failing.request(message);
+  assert.equal((await failing.waitForLauncher()).result.ok, true);
 });
 
 test('launcher refuses to navigate if recovery storage fails', async () => {

@@ -683,9 +683,10 @@ test('after partial delivery Enter retries only destinations that stopped before
   await h.finish({ ok: false, results: [
     { siteId: 'chatgpt', name: 'ChatGPT', status: 'confirmed' },
     { siteId: 'claude', name: 'Claude', status: 'stopped', error: 'Unavailable' },
-    { siteId: 'gemini', name: 'Gemini', status: 'unconfirmed', tabId: 12 },
+    { siteId: 'gemini', name: 'Gemini', status: 'unconfirmed', error: 'No message appeared.', tabId: 12 },
   ] });
   assert.match(h.elements.status.textContent, /Sent to ChatGPT/);
+  assert.match(h.elements.status.textContent, /Check delivery before retrying: Gemini \(No message appeared\.\)/);
   const button = h.elements['delivery-actions'].children.find(({ textContent }) => textContent === 'Open Gemini');
   button.emit('click');
   assert.ok(h.records.messages.some(({ action, siteId }) => action === 'open-delivery-tab' && siteId === 'gemini'));
