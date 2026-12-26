@@ -70,7 +70,8 @@
         'div.ProseMirror[contenteditable="true"]',
         '[data-testid="chat-input"] [contenteditable="true"]',
         'div[contenteditable="true"][data-placeholder]',
-        'textarea[placeholder]',
+        // Claude shows a static textarea while the page loads, then replaces it.
+        'textarea[placeholder]:not([id$="static-composer-input"])',
       ],
       sendSelectors: [
         'button[data-testid="send-button"]',

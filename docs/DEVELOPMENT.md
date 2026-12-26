@@ -54,6 +54,7 @@ Page adapters check for existing text and attachment previews before writing. Cl
 - Reacquire the composer after uploads and verify the original URL before modifying the draft. A removed editor or disabled Send button can be a rerender. Provider DOM signals are evidence of submission, with no server acknowledgement.
 - Keep Gemini upload and Doubao delivery in the page's world for framework handlers. Test Doubao's rich-text and legacy editors and verify attachment previews on both.
 - Gemini also serves some sessions a Lexical composer (`[data-test-id="prompt-input"]`, seen in December 2026). Relay does not support it yet and stops with "Could not find the Gemini message input". Inserting multiline text there with `execCommand` drops the line breaks, so it needs its own fill and clear steps.
+- Claude serves a static textarea (`#static-composer-input`, seen in December 2026) for typing while the page loads. It has no Send button, and Claude hides it and moves its text to the real editor once that is ready. Keep it out of `inputSelectors`, or the editor check before Send stops the delivery.
 - A site dialog can set `pointer-events: none` on the whole page, as ChatGPT does when its file storage is full. `isEnabled` ignores that and still rejects a control that blocks the pointer itself.
 - Keep attachment limits consistent with existing drafts. Each displayed MB is 1,048,576 bytes.
 

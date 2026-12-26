@@ -10,6 +10,9 @@ const contentSource = fs.readFileSync(
 );
 const attachmentSource = fs.readFileSync(path.resolve(__dirname, '..', 'attachments.js'), 'utf8');
 const draftsSource = fs.readFileSync(path.resolve(__dirname, '..', 'drafts.js'), 'utf8');
+const catalog = vm.createContext({ URL });
+vm.runInContext(fs.readFileSync(path.resolve(__dirname, '..', 'sites.js'), 'utf8'), catalog, { filename: 'sites.js' });
+const claudeInputSelectors = catalog.RelaySites.getSite('claude').inputSelectors;
 
 function createHarness({
   confirmOnClick = 1, acceptedFileTypes = [], initialPrompt = '', changedOnClick, editedOnClick,
@@ -19,6 +22,7 @@ function createHarness({
   keepPromptOnConfirm = false, initialAttachments = [], showUploads = true,
   pageBlockedByDialog = false, sendBlocked = false, uploadingSelectors = [], previewsOutsideSendRow = false,
   sendsThroughForm = false, sendInForm = sendsThroughForm,
+  staticComposerUntil = 0, inputSelectors = ['#editor'],
 } = {}) {
   let clock = 0;
   let clickCount = 0;
@@ -39,6 +43,10 @@ function createHarness({
     clock += milliseconds;
     renderPrompt?.();
     renderPrompt = null;
+    if (staticComposerUntil && !staticComposerReplaced && clock >= staticComposerUntil) {
+      staticComposerReplaced = true;
+      editor.value = staticComposer.value;
+    }
     if (navigateWhileUploading && uploads.length && clock < uploadReadyAt) {
       window.location.href = 'https://chatgpt.com/c/user-navigation';
     }
@@ -144,6 +152,13 @@ function createHarness({
   const createEditor = () => richText ? new RichEditor() : new FakeTextArea();
   let editor = createEditor();
   editor.value = initialPrompt;
+  // Claude serves a textarea without a Send button for typing while the page
+  // loads. It then hides it and carries the text over to the real editor.
+  let staticComposerReplaced = false;
+  const staticComposer = new FakeTextArea();
+  staticComposer.id = 'static-composer-input';
+  staticComposer.closest = () => null;
+  staticComposer.getClientRects = () => staticComposerReplaced ? [] : [{}];
   const fileInputs = acceptedFileTypes.map((type) => new FakeInput(type));
   const sendButton = new FakeElement();
   sendButton.matches = (selector) => selector === ':disabled' && clock < sendReadyAfter;
@@ -211,7 +226,7 @@ function createHarness({
   const site = {
     id: google ? 'google' : 'chatgpt',
     name: google ? 'Google AI Mode' : 'ChatGPT',
-    inputSelectors: ['#editor'],
+    inputSelectors,
     sendSelectors: ['#send'],
     attachmentButtonSelectors: [],
     attachmentButtonTexts: [],
@@ -227,6 +242,13 @@ function createHarness({
     },
     querySelectorAll(selector) {
       if (selector === '#editor') return [editor];
+      if (staticComposerUntil) {
+        if (selector === 'div.ProseMirror[contenteditable="true"]') return staticComposerReplaced ? [editor] : [];
+        if (selector.startsWith('textarea[placeholder]')) {
+          const excluded = selector.match(/:not\(\[id\$="([^"]+)"\]\)/)?.[1];
+          return excluded && staticComposer.id.endsWith(excluded) ? [] : [staticComposer];
+        }
+      }
       if (selector === '#send') return [sendButton];
       if (selector === 'input[type="file"]') return fileInputs;
       if (selector === '[data-message-author-role="user"]') return messages;
@@ -333,6 +355,7 @@ function createHarness({
     clickCount: () => clickCount,
     formSubmitCount: () => formSubmitCount,
     prompt: () => editor.value,
+    staticPrompt: () => staticComposer.value,
     sendHasFocus: () => document.activeElement === sendButton,
     uploads,
     sentPrompts,
@@ -400,6 +423,29 @@ test('rich-text delivery leaves the draft alone if the editor was replaced', asy
   assert.equal(result.submitted, true);
   assert.equal(harness.clickCount(), 1);
   assert.equal(harness.prompt(), 'First\nLast');
+});
+
+test('Claude delivery waits for the real editor instead of filling its loading placeholder', async () => {
+  const harness = createHarness({ richText: true, staticComposerUntil: 1000, inputSelectors: claudeInputSelectors });
+  const result = await harness.submit('First\nSecond');
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(harness.sentPrompts, ['First\nSecond']);
+  assert.equal(harness.clickCount(), 1);
+  assert.equal(harness.staticPrompt(), '');
+});
+
+test('an editor swapped after filling stops before Send and keeps the carried draft', async () => {
+  const harness = createHarness({
+    richText: true, staticComposerUntil: 1000,
+    inputSelectors: ['div.ProseMirror[contenteditable="true"]', 'textarea[placeholder]'],
+  });
+  const result = await harness.submit('Keep me');
+  assert.equal(result.ok, false);
+  assert.equal(result.submitted, false);
+  assert.equal(result.preserveDestination, true);
+  assert.match(result.error, /message input changed before sending/);
+  assert.equal(harness.clickCount(), 0);
+  assert.equal(harness.prompt(), 'Keep me');
 });
 
 test('a slow text submission confirms without a second click', async () => {
