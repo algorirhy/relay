@@ -39,7 +39,7 @@
 - Add **Select all** / **Clear all** in multiple mode.
 - Open multi-service destinations in launcher order inside a `Relay Group` tab group named with the send time. Retries after a result that needs attention join the same group.
 - Switch to the first tab of a multi-service send, and close the launcher once every service confirms delivery. A launcher with results that need attention stays open in the background, and its notification brings it back. Starting a new send clears any earlier failure notification from that launcher, so a repeated failure alerts again. Closing the launcher during a multi-service send no longer cancels the remaining services, including Gemini. **Open** shows a service's tab even after it moves to a sign-in page or while it is still loading.
-- Add an options page (also reachable from the launcher's top-right gear button) to reorder and hide services. `Alt / Option + number` follows the visible order, and a shorter row stays centered above the composer.
+- Add an options page (also reachable from the launcher's top-right gear button) to reorder and hide services. `Alt / Option + number` follows the visible order, and a shorter row stays centered above the composer. It opens in its own tab, so the launcher keeps an unsent draft, and **Back to Relay** returns to that launcher.
 - Add **Check services** to the options page. It fills a test text on each visible chat service's real page and clears it without sending, so a site change shows up before it stops a delivery.
 - Add **Ask with Relay** to the selected-text menu. It opens a launcher with the text filled in and does not send until you press Enter.
 

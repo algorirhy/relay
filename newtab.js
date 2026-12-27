@@ -548,8 +548,20 @@
     editDraft();
   });
   selectAllButton.addEventListener('click', toggleAllServices);
+  // chrome.runtime.openOptionsPage() replaces a fresh new tab and loses its
+  // draft, so give options a tab of its own beside the launcher.
+  async function openOptions() {
+    const url = chrome.runtime.getURL('options.html');
+    const [existing] = await chrome.tabs.query({ currentWindow: true, url });
+    if (existing) {
+      await chrome.tabs.update(existing.id, { active: true });
+      return;
+    }
+    const { id, index } = await chrome.tabs.getCurrent();
+    await chrome.tabs.create({ url, index: index + 1, openerTabId: id });
+  }
   document.getElementById('open-options').addEventListener('click', () => {
-    void chrome.runtime.openOptionsPage().catch(() => {
+    void openOptions().catch(() => {
       status.textContent = 'Open Relay options from chrome://extensions.';
     });
   });

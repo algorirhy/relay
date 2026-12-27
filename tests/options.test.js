@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createOptions({ platform = 'MacIntel', commands = [], openFails = false, layout = null, checkResults = {}, log } = {}) {
+async function createOptions({ platform = 'MacIntel', commands = [], openFails = false, layout = null, checkResults = {}, log, launchers = [] } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName.toUpperCase();
@@ -38,10 +38,12 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
     focus() {}
   }
 
-  const elements = Object.fromEntries(['service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts', 'shortcuts-status', 'check-list', 'check-services', 'check-status', 'log-list', 'copy-log', 'clear-log', 'log-status']
+  const elements = Object.fromEntries(['back-to-launcher', 'service-list', 'reset-layout', 'save-status', 'command-list', 'edit-shortcuts', 'shortcuts-status', 'check-list', 'check-services', 'check-status', 'log-list', 'copy-log', 'clear-log', 'log-status']
     .map((id) => [id, new Element()]));
   const window = new Element('window');
+  window.location = { href: 'chrome-extension://test/options.html' };
   const opened = [];
+  const returned = [];
   const checked = [];
   const copied = [];
   const local = log ? { 'delivery-log': log } : {};
@@ -52,7 +54,7 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
     localStorage: { getItem: () => layout && JSON.stringify(layout), setItem() {}, removeItem() {} },
     chrome: {
       storage: { local: { get: async (key) => ({ [key]: local[key] }), remove: async (key) => { delete local[key]; } } },
-      runtime: { sendMessage: async (message) => {
+      runtime: { getURL: (file) => `chrome-extension://test/${file}`, sendMessage: async (message) => {
         checked.push(message.siteId);
         const result = checkResults[message.siteId] ?? { ok: true };
         if (result instanceof Error) throw result;
@@ -62,7 +64,11 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
       tabs: { create: async (properties) => {
         if (openFails) throw new Error('Cannot open this page');
         opened.push(properties.url);
-      } },
+      },
+      query: async () => launchers,
+      getCurrent: async () => ({ id: 9 }),
+      update: async (id, { active }) => { if (active) returned.push(`activate ${id}`); },
+      remove: async (id) => { returned.push(`close ${id}`); } },
     },
   });
   context.globalThis = context;
@@ -73,7 +79,7 @@ async function createOptions({ platform = 'MacIntel', commands = [], openFails =
   const rows = () => elements['service-list'].children;
   const commandRows = () => elements['command-list'].children.map(({ children: [label, key] }) => [label.textContent, key.textContent, key.dataset.unset]);
   const checkRows = () => elements['check-list'].children.map(({ children: [name, result] }) => [name.textContent, result.textContent, result.dataset.state]);
-  return { elements, window, opened, checked, copied, local, rows, commandRows, checkRows };
+  return { elements, window, opened, returned, checked, copied, local, rows, commandRows, checkRows };
 }
 
 const shortcutOf = (row) => row.children.find((child) => child.className === 'service-shortcut').textContent;
@@ -103,6 +109,18 @@ test('keyboard shortcuts show each assignment, mark an unassigned one, and link 
   page.window.emit('focus');
   await new Promise(setImmediate);
   assert.deepEqual(page.commandRows()[2], ['Start a new chat on the current supported AI site', '⌘⇧O', 'false']);
+});
+
+test('the back button returns to the launcher used last', async () => {
+  const goBack = async (setup) => {
+    const page = await createOptions(setup);
+    page.elements['back-to-launcher'].emit('click');
+    await new Promise(setImmediate);
+    return [page.returned, page.window.location.href];
+  };
+  const launchers = [{ id: 1, lastAccessed: 10 }, { id: 2, lastAccessed: 30 }, { id: 3, lastAccessed: 20 }];
+  assert.deepEqual(await goBack({ launchers }), [['activate 2', 'close 9'], 'chrome-extension://test/options.html']);
+  assert.deepEqual(await goBack(), [[], 'chrome-extension://test/newtab.html']);
 });
 
 test('dragging over a row\'s own controls keeps its drop indicator', async () => {

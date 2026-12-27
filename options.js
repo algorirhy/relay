@@ -250,6 +250,22 @@
     await renderLog();
   });
 
+  // The launcher may hold an unsent draft, so show the one used last again
+  // instead of loading another one.
+  document.getElementById('back-to-launcher').addEventListener('click', async () => {
+    const launcherUrl = chrome.runtime.getURL('newtab.html');
+    // Chrome lists a genuine new tab under its own address.
+    const launchers = await chrome.tabs.query({ currentWindow: true, url: ['chrome://newtab/', `${launcherUrl}*`] });
+    if (!launchers.length) {
+      window.location.href = launcherUrl;
+      return;
+    }
+    const latest = launchers.reduce((a, b) => (b.lastAccessed > a.lastAccessed ? b : a));
+    const current = await chrome.tabs.getCurrent();
+    await chrome.tabs.update(latest.id, { active: true });
+    await chrome.tabs.remove(current.id);
+  });
+
   const shortcutsStatus = document.getElementById('shortcuts-status');
   document.getElementById('edit-shortcuts').addEventListener('click', () => {
     shortcutsStatus.textContent = '';

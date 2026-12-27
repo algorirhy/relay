@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createHarness({ saved = null, storage = {}, search = '', session = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0, platform = 'MacIntel' } = {}) {
+async function createHarness({ saved = null, storage = {}, search = '', session = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0, platform = 'MacIntel', optionsTab = null } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName;
@@ -47,7 +47,7 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
   document.getElementById = (id) => elements[id];
   document.querySelector = () => grid;
   document.createElement = (tagName) => new Element(tagName);
-  const records = { navigated: [], copied: [], stored: [], messages: [] };
+  const records = { navigated: [], copied: [], stored: [], messages: [], tabs: [] };
   const timers = [];
   const window = Object.assign(new Element('window'), {
     setTimeout(callback) { timers.push(callback); },
@@ -87,6 +87,12 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
       records.copied.push(text);
     } } },
     chrome: {
+      tabs: {
+        async query({ url }) { return optionsTab && url === 'chrome-extension://test/options.html' ? [optionsTab] : []; },
+        async getCurrent() { return { id: 5, index: 2 }; },
+        async create(properties) { records.tabs.push(['create', { ...properties }]); },
+        async update(id, properties) { records.tabs.push(['update', id, { ...properties }]); },
+      },
       commands: { async getAll() { return [{ name: 'focus-relay', shortcut: 'Customized' }]; } },
       storage: { session: {
         async get(key) { return { [key]: session[key] }; },
@@ -94,7 +100,6 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
       } },
       runtime: {
         getURL: (path) => `chrome-extension://test/${path}`,
-        async openOptionsPage() { records.optionsOpened = (records.optionsOpened || 0) + 1; },
         onMessage: { addListener(listener) { runtimeMessageListener = listener; } },
         async sendMessage(message) {
           records.messages.push(JSON.parse(JSON.stringify(message)));
@@ -798,12 +803,19 @@ test('a malformed token or a recovered draft is never replaced by Ask with Relay
   assert.deepEqual(session, {});
 });
 
-test('the corner gear opens the options page', async () => {
+test('the corner gear opens options beside the launcher and reuses an open options tab', async () => {
   const h = await createHarness();
+  h.type('Unsent draft');
   h.elements['open-options'].emit('click');
   await h.settle();
-  assert.equal(h.records.optionsOpened, 1);
+  assert.deepEqual(h.records.tabs, [['create', { url: 'chrome-extension://test/options.html', index: 3, openerTabId: 5 }]]);
   assert.deepEqual(h.records.navigated, []);
+  assert.equal(h.elements.prompt.value, 'Unsent draft');
+
+  const reused = await createHarness({ optionsTab: { id: 8 } });
+  reused.elements['open-options'].emit('click');
+  await reused.settle();
+  assert.deepEqual(reused.records.tabs, [['update', 8, { active: true }]]);
 });
 
 test('service button tooltips match the platform modifier key', async () => {
