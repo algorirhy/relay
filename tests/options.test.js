@@ -126,7 +126,7 @@ test('Change shortcuts explains how to continue when Chrome cannot open its edit
 
 test('Check services reports each visible chat service in launcher order', async () => {
   const page = await createOptions({
-    layout: { order: ['claude', 'google', 'gemini', 'chatgpt'], hidden: ['grok', 'deepseek', 'doubao'] },
+    layout: { order: ['claude', 'google', 'gemini', 'chatgpt'], hidden: ['grok', 'deepseek', 'doubao', 'muse'] },
     checkResults: { gemini: { ok: false, error: 'Could not find the Gemini message input.' }, chatgpt: new Error('Worker stopped') },
   });
   page.elements['check-services'].emit('click');
@@ -144,7 +144,7 @@ test('Check services reports each visible chat service in launcher order', async
 });
 
 test('Check services explains itself when only Google is shown', async () => {
-  const page = await createOptions({ layout: { order: [], hidden: ['chatgpt', 'claude', 'gemini', 'grok', 'deepseek', 'doubao'] } });
+  const page = await createOptions({ layout: { order: [], hidden: ['chatgpt', 'claude', 'gemini', 'grok', 'deepseek', 'doubao', 'muse'] } });
   page.elements['check-services'].emit('click');
   await new Promise(setImmediate);
   assert.deepEqual(page.checked, []);

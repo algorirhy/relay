@@ -11,7 +11,7 @@
   <a href="./CHANGELOG.md">更新记录</a>
 </p>
 
-Relay 是一款开源 Chrome 扩展。你可以在新标签页搜索 Google，也可以把同一个问题和附件同时发送给多个 AI。支持 ChatGPT、Claude、Gemini、Grok、DeepSeek 和豆包。
+Relay 是一款开源 Chrome 扩展。你可以在新标签页搜索 Google，也可以把同一个问题和附件同时发送给多个 AI。支持 ChatGPT、Claude、Gemini、Grok、DeepSeek、豆包和 Muse。
 
 ![Relay 的 Chrome 新标签页，默认选中 Google 搜索，并显示 AI 服务和附件按钮](./docs/relay-new-tab.png)
 
@@ -26,7 +26,7 @@ Relay 是一款开源 Chrome 扩展。你可以在新标签页搜索 Google，�
 
 ## 搜索 Google 或开启单个 AI 对话
 
-打开新标签页，或点击工具栏的 Relay 图标。选择 Google 搜索网页，或选择一个 AI 服务开启新对话，按 **Enter** 在当前标签页打开。草稿为空时会直接打开选中的服务。Relay 会记住上次选中的单个服务。
+打开新标签页，或点击工具栏的 Relay 图标。选择 Google 搜索网页，或选择一个 AI 服务开启新对话，按 **Enter** 在当前标签页打开。草稿为空时会直接打开选中的服务。Muse 只有一个主对话，发给它的内容会接在主对话里。Relay 会记住上次选中的单个服务。
 
 ## 把同一个问题发送给多个 AI
 
@@ -38,7 +38,7 @@ Relay 是一款开源 Chrome 扩展。你可以在新标签页搜索 Google，�
 
 ## 选择和排列服务
 
-点击 Relay 右上角的齿轮图标，或在 `chrome://extensions` 中打开选项（**详情** → **扩展程序选项**），也可以右键点击工具栏图标进入。拖动服务或点击箭头按钮可以调整顺序；取消勾选 **Show** 可以隐藏不用的服务。`Alt / Option + 数字` 按显示顺序编号，**Restore defaults** 会恢复默认顺序并重新显示全部七个服务。修改会立即应用到已打开的启动器。
+点击 Relay 右上角的齿轮图标，或在 `chrome://extensions` 中打开选项（**详情** → **扩展程序选项**），也可以右键点击工具栏图标进入。拖动服务或点击箭头按钮可以调整顺序；取消勾选 **Show** 可以隐藏不用的服务。`Alt / Option + 数字` 按显示顺序编号，**Restore defaults** 会恢复默认顺序并重新显示全部八个服务。修改会立即应用到已打开的启动器。
 
 ## 检查服务是否正常
 
@@ -62,7 +62,7 @@ Relay 是一款开源 Chrome 扩展。你可以在新标签页搜索 Google，�
 | --- | --- | --- |
 | 打开新的 Relay 标签页并聚焦输入框 | `⌘⇧Y` | `Ctrl+Shift+Y` |
 | 聚焦刚打开的 Relay 标签页的输入框 | `⌘⇧L` | `Ctrl+Shift+L` |
-| 选择或切换服务（按显示位置），并聚焦输入框 | `Option+1–7` | `Alt+1–7` |
+| 选择或切换服务（按显示位置），并聚焦输入框 | `Option+1–8` | `Alt+1–8` |
 | 提交、换行、聚焦输入框 | `Enter`、`Shift+Enter`、`/` | `Enter`、`Shift+Enter`、`/` |
 | 在当前支持的 AI 网站新建对话 | `⌘⇧O` | `Ctrl+Shift+O` |
 | 删除当前对话 | `⌘⇧Backspace` | `Ctrl+Shift+Backspace` |

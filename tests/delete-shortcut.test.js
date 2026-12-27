@@ -8,8 +8,7 @@ const sources = ['sites.js', 'drafts.js', 'content.js'].map((file) => new vm.Scr
   fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), { filename: file },
 ));
 
-function createPage({ routeAfterOpening, showAnotherMenu = false } = {}) {
-  const currentUrl = 'https://www.doubao.com/chat/123';
+function createPage({ routeAfterOpening, showAnotherMenu = false, currentUrl = 'https://www.doubao.com/chat/123' } = {}) {
   const window = new EventTarget();
   window.location = { href: currentUrl };
   window.getComputedStyle = () => ({ opacity: '1' });
@@ -68,6 +67,7 @@ function createPage({ routeAfterOpening, showAnotherMenu = false } = {}) {
     querySelectorAll(selector) {
       if (selector === 'a[href]') return [other, current];
       if (selector === '[role="menu"]') return menus;
+      if (selector === '[data-testid="hatch-thread-row"][aria-current="page"]') return [element(current.closest())];
       return [];
     },
   };
@@ -117,4 +117,15 @@ test('delete selects nothing if the chat changes while its menu opens', async ()
   await Promise.resolve();
   assert.deepEqual(page.clicks, ['open current']);
   assert.deepEqual(page.timers, []);
+});
+
+test('delete opens the menu of the current Muse side chat, whose row has no link, and skips the main chat', async () => {
+  const page = createPage({ currentUrl: 'https://muse.ai/thread/01234567-89ab-4cde-8f01-23456789abcd' });
+  assert.equal(page.keydown().defaultPrevented, true);
+  await Promise.resolve();
+  assert.deepEqual(page.clicks, ['open current', 'delete current']);
+
+  const mainChat = createPage({ currentUrl: 'https://muse.ai/' });
+  assert.equal(mainChat.keydown().defaultPrevented, false);
+  assert.deepEqual(mainChat.clicks, []);
 });

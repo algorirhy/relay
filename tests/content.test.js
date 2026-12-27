@@ -24,6 +24,7 @@ function createHarness({
   sendsThroughForm = false, sendInForm = sendsThroughForm,
   staticComposerUntil = 0, inputSelectors = ['#editor'],
   backgroundConversation, visibilityState = 'visible', startUrl, urlOnSend, rowsOnSend = 0,
+  history = [], historyAt = 0,
 } = {}) {
   let clock = 0;
   let clickCount = 0;
@@ -42,6 +43,7 @@ function createHarness({
 
   function advanceClock(milliseconds) {
     clock += milliseconds;
+    if (history.length && clock >= historyAt) messages.push(...history.splice(0).map((textContent) => ({ textContent })));
     renderPrompt?.();
     renderPrompt = null;
     if (staticComposerUntil && !staticComposerReplaced && clock >= staticComposerUntil) {
@@ -236,9 +238,11 @@ function createHarness({
     previewsOutsideSendRow,
     sendsThroughForm,
     backgroundConversation,
+    historySelector: historyAt ? '#history' : undefined,
   };
 
   const document = {
+    querySelector: (selector) => selector === '#history' ? messages[0] ?? null : null,
     hasFocus: () => focusSendOnClick,
     visibilityState,
     body: {
@@ -404,7 +408,7 @@ test('only a message holding every prompt line in order confirms a delivery', ()
     document: { querySelectorAll: (selector) => selector === '[data-message-author-role="user"]' ? [{ textContent: shown }] : [] },
   });
   vm.runInContext(draftsSource, context, { filename: 'drafts.js' });
-  const count = (text) => { shown = text; return context.RelayDrafts.matchingMessageCount('First\n\nSecond', []); };
+  const count = (text) => { shown = text; return context.RelayDrafts.matchingMessages('First\n\nSecond', []).length; };
   for (const text of ['First\nSecond', 'You said\nFirst\n\n\nSecond\nEdit']) assert.equal(count(text), 1, text);
   for (const text of ['First', 'First\nOther\nSecond', 'Second\nFirst', 'First\nSecond part']) assert.equal(count(text), 0, text);
 });
@@ -463,6 +467,22 @@ test('a slow text submission confirms without a second click', async () => {
   assert.equal(response.ok, true);
   assert.equal(response.method, 'button');
   assert.equal(harness.clickCount(), 1);
+});
+
+test('history that loads late and holds the same prompt does not confirm a send', async () => {
+  const harness = createHarness({ history: ['Same question'], historyAt: 1500, confirmOnClick: Infinity });
+  const response = await harness.submit('Same question');
+  assert.equal(response.ok, false);
+  assert.equal(response.submitted, true);
+  assert.ok(harness.clickTimes[0] >= 1500);
+});
+
+test('a chat whose history stays empty still sends, and a repeated prompt is confirmed', async () => {
+  const empty = createHarness({ historyAt: Infinity });
+  assert.equal((await empty.submit('First question')).ok, true);
+  const repeated = createHarness({ history: ['Same question'], historyAt: 1500 });
+  assert.equal((await repeated.submit('Same question')).ok, true);
+  assert.equal(repeated.clickCount(), 1);
 });
 
 // In a hidden tab Claude never renders the sent prompt, only the last message.

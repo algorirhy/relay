@@ -194,6 +194,11 @@
       if (trigger) return trigger;
     }
 
+    if (config.currentRow) {
+      // Muse rows have no link, and their options button is not displayed until hovered.
+      return findVisibleElement([config.currentRow])?.querySelector(config.rowTrigger) || null;
+    }
+
     const anchors = document.querySelectorAll(threadId ? 'button[data-thread-id]' : 'a[href]');
     for (const anchor of anchors) {
       const matches = threadId
@@ -254,7 +259,7 @@
       if (!trigger?.isConnected || !isCurrent() || findVisibleElement([menuSelector])) return;
 
       if (config.pointerDown) {
-        // Doubao's Radix menu opens on primary pointerdown.
+        // Radix menus, such as Doubao's and Muse's, open on primary pointerdown.
         trigger.dispatchEvent(new PointerEvent('pointerdown', {
           bubbles: true, cancelable: true, composed: true, button: 0, pointerType: 'mouse',
         }));
@@ -320,6 +325,16 @@
       await delay(250);
     }
     throw new Error(`Could not find the ${site.name} message input.`);
+  }
+
+  // History that arrives after Send could pass for the sent message. A chat that
+  // is still empty has none, so stop waiting after a while.
+  async function waitForHistory(site, url) {
+    const deadline = Date.now() + 5000;
+    while (site.historySelector && !document.querySelector(site.historySelector) && Date.now() < deadline) {
+      requireDestination(url);
+      await delay(100);
+    }
   }
 
   function dispatchInputEvents(element, text) {
@@ -756,7 +771,7 @@
 
       if (delivery.checkOnly) return RelayDrafts.finishCheck(draft, editor, readEditorText);
 
-      const before = RelayDrafts.matchingMessageCount(prompt, files);
+      const messageAppeared = RelayDrafts.watchForMessage(prompt, files);
       delivery.submitted = true;
       if (site.sendsThroughForm && send.type === 'submit' && send.form) send.form.requestSubmit(send);
       else send.click();
@@ -766,7 +781,7 @@
       while (Date.now() < deadline) {
         delivery.trace.watchPage();
         if (site.id === 'google' ? RelaySites.isGoogleAiPage(window.location.href) : currentSite()?.id === site.id) {
-          if (RelayDrafts.matchingMessageCount(prompt, files) > before) return 'button';
+          if (messageAppeared()) return 'button';
           if (openedConversationInBackground(site, url)) return 'background-conversation';
         }
         await delay(100);
@@ -806,6 +821,7 @@
       return { ok: true, siteId: site.id, method: result.method, attachmentCount: attachments.length };
     }
 
+    await waitForHistory(site, url);
     const editor = await waitForPromptEditor(site, url);
     const files = attachments.map(RelayAttachments.decode);
     RelayDrafts.requireEmptyText(editor, readEditorText);

@@ -30,7 +30,7 @@ Once all selected operations succeed, recovery text, file metadata, and retained
 | `notifications` | Report failed or unconfirmed delivery, and return to the launcher on click. |
 | `storage` | Keep temporary new-tab recovery tasks and Ask with Relay text in session memory, and the delivery log on this device. |
 
-Content scripts run on the six supported chat services and supported Google AI Mode pages. The delete shortcut uses the provider's own controls on the current conversation. Ordinary Google searches open a search URL.
+Content scripts run on the seven supported chat services and supported Google AI Mode pages. The delete shortcut uses the provider's own controls on the current conversation. Ordinary Google searches open a search URL.
 
 ## 简体中文
 
@@ -62,4 +62,4 @@ Relay 没有开发者后端、使用分析、广告或跟踪，不截取 AI 回�
 | `notifications` | 提示发送失败或未确认发送，并支持点击返回启动器。 |
 | `storage` | 在会话内存中暂存新标签页恢复任务和 Ask with Relay 文字，并在本机保存发送日志。 |
 
-内容脚本在六个受支持的聊天服务和符合条件的 Google AI Mode 页面运行。删除快捷键通过服务网站自带的控件操作当前对话。普通 Google 搜索通过搜索 URL 打开。
+内容脚本在七个受支持的聊天服务和符合条件的 Google AI Mode 页面运行。删除快捷键通过服务网站自带的控件操作当前对话。普通 Google 搜索通过搜索 URL 打开。

@@ -17,6 +17,7 @@ function siteIdFromUrl(url) {
   if (hostname === 'grok.com') return 'grok';
   if (hostname.endsWith('deepseek.com')) return 'deepseek';
   if (hostname.endsWith('doubao.com')) return 'doubao';
+  if (hostname === 'muse.ai') return 'muse';
   return null;
 }
 

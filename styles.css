@@ -13,7 +13,7 @@
 .mode-switch input:checked::before { transform: translateX(12px); background: #fff; }
 .mode-switch:has(input:disabled) { cursor: default; opacity: .55; }
 /* Columns stop at 176px: five or more services span the composer, fewer stay centered. */
-.service-grid { display: grid; grid-template-columns: repeat(var(--service-count, 7), minmax(0, 176px)); justify-content: center; gap: 8px; margin-bottom: 24px; }
+.service-grid { display: grid; grid-template-columns: repeat(var(--service-count, 8), minmax(0, 176px)); justify-content: center; gap: 8px; margin-bottom: 24px; }
 .service { position: relative; min-height: 80px; flex-direction: column; justify-content: center; gap: 7px; padding: 11px 4px; text-align: center; }
 .service-indicator { display: none; position: absolute; top: 6px; right: 6px; width: 14px; height: 14px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
 /* Checks distinguish multiple mode without adding a second destination picker. */

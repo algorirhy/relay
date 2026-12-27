@@ -397,12 +397,12 @@
       }
       if (delivery.checkOnly) return { method: await RelayDrafts.finishCheck(draft, editor, readDoubaoPrompt) };
 
-      const before = RelayDrafts.matchingMessageCount(prompt, files);
+      const messageAppeared = RelayDrafts.watchForMessage(prompt, files);
       delivery.submitted = true;
       send.click();
       const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 15000);
       while (Date.now() < deadline) {
-        if (currentSiteId() === 'doubao' && RelayDrafts.matchingMessageCount(prompt, files) > before) {
+        if (currentSiteId() === 'doubao' && messageAppeared()) {
           return { method: 'button' };
         }
         await delay(100);

@@ -41,6 +41,7 @@ function h(tag, attributes = {}, ...children) {
       const all = this.children.flatMap((child) => [child, ...child.querySelectorAll('*')]);
       return selector === '*' ? all : all.filter((child) => matches(child, selector));
     },
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; },
     closest(selector) { return matches(this, selector) ? this : this.parent?.closest(selector) ?? null; },
   };
   for (const child of element.children) child.parent = element;
@@ -71,6 +72,11 @@ const layouts = {
     file === image ? h('div', { 'data-testid': 'attachment-image-card', 'aria-label': file.name },
       h('img', { alt: '', src: 'data:image/svg+xml,x' }), h('img', { alt: 'image', src: 'blob:x' }))
       : h('div', {}, file.name)))),
+  muse: (files) => h('div', {}, ...files.map((file) => h('div', {},
+    // It splits a file name so that shortening it keeps the extension.
+    file === image ? h('img', { alt: file.name, src: 'blob:x' })
+      : h('div', { title: file.name }, h('span', {}, file.name.slice(0, -4)), h('span', {}, file.name.slice(-4))),
+    h('button', { 'aria-label': 'Remove attachment' })))),
 };
 
 for (const [site, layout] of Object.entries(layouts)) {
@@ -103,19 +109,45 @@ test('two files with the same name need two visible previews', () => {
 test('a Google AI Mode question is recognized inside its conversation turn', () => {
   const turn = h('div', { 'data-xid': 'aim-mars-turn-root' });
   turn.innerText = 'You sent: 1 image and said: First Second\nFirst\n\nSecond\n\nAn answer';
-  const { matchingMessageCount } = load(h('body', {}, turn));
-  assert.equal(matchingMessageCount('First\n\nSecond', [image]), 1);
-  assert.equal(matchingMessageCount('Another question', [image]), 0);
+  const { matchingMessages } = load(h('body', {}, turn));
+  assert.equal(matchingMessages('First\n\nSecond', [image]).length, 1);
+  assert.equal(matchingMessages('Another question', [image]).length, 0);
 });
 
 test('Doubao and DeepSeek questions are recognized, and an answer that quotes one is not', () => {
   const message = (attributes, text, ...children) => Object.assign(h('div', attributes, ...children), { innerText: text });
-  const { matchingMessageCount } = load(h('body', {},
+  const { matchingMessages } = load(h('body', {},
     message({ 'data-testid': 'send_message' }, 'From Doubao\nSecond line\n展开全部'),
     message({ 'data-testid': 'receive_message' }, 'From Doubao\nSecond line'),
     message({ class: 'x ds-message' }, 'From DeepSeek'),
     message({ class: 'ds-message' }, 'From DeepSeek', h('div', { class: 'ds-markdown' })),
   ));
-  assert.equal(matchingMessageCount('From Doubao\n\nSecond line', []), 1);
-  assert.equal(matchingMessageCount('From DeepSeek', []), 1);
+  assert.equal(matchingMessages('From Doubao\n\nSecond line', []).length, 1);
+  assert.equal(matchingMessages('From DeepSeek', []).length, 1);
+});
+
+test('a Muse question is recognized below its speaker label', () => {
+  const message = (role, text) => Object.assign(h('div', { 'data-message-role': role }), { innerText: text });
+  const { matchingMessages } = load(h('body', {},
+    message('user', 'You:\n\nFirst line\n\nSecond line'),
+    message('assistant', 'Muse:\n\nFirst line\n\nSecond line'),
+  ));
+  assert.equal(matchingMessages('First line\nSecond line', []).length, 1);
+});
+
+test('only a message that was not there before Send confirms it, even if an old copy unloads', () => {
+  const message = (id, text, ...children) => Object.assign(
+    h('div', { 'data-message-role': 'user', 'data-message-id': id }, ...children), { innerText: text });
+  const page = h('body', {}, message('old', 'You:\n\nSame question'));
+  const { watchForMessage } = load(page);
+  const appeared = watchForMessage('Same question', []);
+  assert.equal(appeared(), false);
+  // Muse shows a message outside the view as one labeled line.
+  const surrogate = () => h('span', { 'data-message-accessibility-surrogate': 'true' });
+  page.children = [message('old', 'User message: Same question', surrogate())];
+  assert.equal(appeared(), false);
+  page.children = [message('other', 'User message: Another question', surrogate())];
+  assert.equal(appeared(), false);
+  page.children = [message('new', 'User message: Same question', surrogate())];
+  assert.equal(appeared(), true);
 });

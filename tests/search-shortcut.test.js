@@ -109,7 +109,7 @@ test('Gemini still opens chat search and leaves composing and other chords alone
 test('ordinary Google and providers with native chat search keep their own key event', () => {
   for (const url of [
     'https://www.google.com/search?q=test', 'https://chatgpt.com/', 'https://claude.ai/new',
-    'https://grok.com/', 'https://chat.deepseek.com/', 'https://www.doubao.com/chat/',
+    'https://grok.com/', 'https://chat.deepseek.com/', 'https://www.doubao.com/chat/', 'https://muse.ai/thread/new',
   ]) {
     const page = createPage({ url });
     assert.equal(page.keydown().defaultPrevented, false, url);

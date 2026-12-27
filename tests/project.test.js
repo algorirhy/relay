@@ -17,11 +17,11 @@ function loadSiteCatalog() {
   return context.RelaySites;
 }
 
-test('site catalog has the required six chatbots in display order', () => {
+test('site catalog has the required seven chatbots in display order', () => {
   const catalog = loadSiteCatalog();
   assert.deepEqual(
     Array.from(catalog.sites, (site) => site.name),
-    ['ChatGPT', 'Claude', 'Gemini', 'Grok', 'DeepSeek', 'Doubao'],
+    ['ChatGPT', 'Claude', 'Gemini', 'Grok', 'DeepSeek', 'Doubao', 'Muse'],
   );
 
 });
@@ -31,6 +31,7 @@ test('site catalog recognizes supported URLs and rejects unsupported URLs', () =
   assert.equal(catalog.findSiteByUrl('https://chatgpt.com/c/123').id, 'chatgpt');
   assert.equal(catalog.findSiteByUrl('https://chat.deepseek.com/a/chat/123').id, 'deepseek');
   assert.equal(catalog.findSiteByUrl('https://www.doubao.com/chat/123').id, 'doubao');
+  assert.equal(catalog.findSiteByUrl('https://muse.ai/thread/new').id, 'muse');
   assert.equal(catalog.findSiteByUrl('https://example.com/'), null);
   assert.equal(
     catalog.sites.find((site) => site.id === 'deepseek').sendSelectors[0],
@@ -49,6 +50,20 @@ test('Gemini new-chat URL preserves the existing Google account path', () => {
     catalog.getNewChatUrl('gemini'),
     'https://gemini.google.com/app',
   );
+});
+
+test('Muse prompts go to its main chat, and only a saved side chat can be deleted', () => {
+  const catalog = loadSiteCatalog();
+  const mainChat = 'https://muse.ai/';
+  assert.equal(catalog.getSendUrl('muse'), mainChat);
+  assert.equal(catalog.getLaunchUrl('muse', 'question'), mainChat);
+  assert.equal(catalog.getNewChatUrl('muse'), 'https://muse.ai/thread/new');
+  assert.equal(catalog.getSendUrl('claude'), catalog.getNewChatUrl('claude'));
+  assert.equal(catalog.isFreshDestination('muse', mainChat, mainChat), true);
+  assert.equal(catalog.isFreshDestination('muse', mainChat, 'https://muse.ai/thread/new'), false);
+  const { path } = catalog.getSite('muse').chatDeletion;
+  assert.equal(path.test('/thread/01234567-89ab-4cde-8f01-23456789abcd'), true);
+  for (const other of ['/', '/thread/new']) assert.equal(path.test(other), false, other);
 });
 
 test('page descriptions for the delivery log leave out IDs, accounts and search terms', () => {
@@ -168,9 +183,9 @@ test('product branding stays consistent across customer-facing surfaces', () => 
 });
 
 
-test('launcher catalog includes Google alongside the six chat services', () => {
+test('launcher catalog includes Google alongside the seven chat services', () => {
   const catalog=loadSiteCatalog();
-  assert.equal(catalog.sites.length,6);
+  assert.equal(catalog.sites.length,7);
   assert.equal(catalog.getSite('google'),null);
   assert.deepEqual(Array.from(catalog.launcherServices,site=>site.id),['google',...Array.from(catalog.sites,site=>site.id)]);
   const query='  中文 & 日本語 + #  ';
@@ -181,7 +196,7 @@ test('launcher catalog includes Google alongside the six chat services', () => {
 test('every service packages a distinct local SVG without executable or remote content', () => {
   const catalog = loadSiteCatalog();
   const paths = Array.from(catalog.launcherServices, (service) => service.icon);
-  assert.equal(new Set(paths).size, 7);
+  assert.equal(new Set(paths).size, 8);
   for (const iconPath of paths) {
     assert.match(iconPath, /^icons\/services\/[a-z]+\.svg$/);
     const svg = read(iconPath);

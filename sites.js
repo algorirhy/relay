@@ -248,6 +248,38 @@
         'form button[type="submit"]',
       ],
     },
+    {
+      id: 'muse',
+      icon: 'icons/services/muse.svg',
+      name: 'Muse',
+      hosts: ['muse.ai'],
+      chatDeletion: {
+        path: /^\/thread\/[a-f\d]+(?:-[a-f\d]+)+\/?$/i,
+        currentRow: '[data-testid="hatch-thread-row"][aria-current="page"]',
+        rowTrigger: 'button[aria-haspopup="menu"]',
+        sidebarTrigger: 'button[data-testid="hatch-chat-switcher-trigger"]',
+        pointerDown: true,
+        matchDeleteLabel: true,
+      },
+      // Muse is built around one permanent main chat, so prompts go there. The
+      // new-chat shortcut still starts a side chat, the only kind Muse can delete.
+      sendUrl: 'https://muse.ai/',
+      // The history appears after the page has loaded.
+      historySelector: '[data-message-item]',
+      newChatUrl: 'https://muse.ai/thread/new',
+      newChatSelectors: ['button[data-testid="hatch-chat-compose"]'],
+      newChatTexts: [],
+      inputSelectors: [
+        'textarea[data-hatch-composer-prehydration-input]',
+        'textarea[aria-label="Message"]',
+        'textarea[placeholder]',
+      ],
+      sendSelectors: [
+        '[data-hatch-composer-action="send"] button',
+        'button[data-pel-click="chat_send_message"]',
+        'button[aria-label="Send"]',
+      ],
+    },
   ].map((site) => Object.freeze({
     ...site,
     hosts: freezeList(site.hosts),
@@ -291,7 +323,7 @@
   const launcherServices = Object.freeze([google, ...frozenSites]);
 
   function getLaunchUrl(serviceId, prompt = '') {
-    if (serviceId !== 'google') return getNewChatUrl(serviceId);
+    if (serviceId !== 'google') return getSendUrl(serviceId);
     if (!prompt.trim()) return google.newChatUrl;
     const url = new URL('search', google.newChatUrl);
     url.searchParams.set('q', prompt);
@@ -343,6 +375,11 @@
     return site.newChatUrl;
   }
 
+  // Where a prompt goes: a new chat, unless the site keeps one main chat.
+  function getSendUrl(siteId, currentUrl = '') {
+    return getSite(siteId)?.sendUrl || getNewChatUrl(siteId, currentUrl);
+  }
+
   function isFreshDestination(siteId, requestedUrl, actualUrl) {
     if (siteId === 'google') {
       return isGoogleAiPage(actualUrl) && !new URL(actualUrl).searchParams.getAll('q').some(Boolean);
@@ -381,6 +418,7 @@
     findSiteByUrl,
     isGoogleAiPage,
     getNewChatUrl,
+    getSendUrl,
     isFreshDestination,
   });
 })();

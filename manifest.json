@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Relay",
   "short_name": "Relay",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Search Google or send prompts and files to one or more AI services from your Chrome new tab.",
   "homepage_url": "https://github.com/algorirhy/relay",
   "permissions": ["tabs", "tabGroups", "contextMenus", "notifications", "storage"],
@@ -74,7 +74,8 @@
         "https://chat.deepseek.com/*",
         "https://www.deepseek.com/*",
         "https://www.doubao.com/*",
-        "https://doubao.com/*"
+        "https://doubao.com/*",
+        "https://muse.ai/*"
       ],
       "js": ["sites.js", "attachments.js", "drafts.js", "content.js"],
       "run_at": "document_idle"

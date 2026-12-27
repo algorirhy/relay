@@ -216,7 +216,7 @@ test('the focus shortcut preserves an existing draft when the address bar has fo
   assert.equal(h.document.activeElement, h.elements.prompt);
 });
 
-test('new tab renders Google and the six chat services, with one remembered selection', async () => {
+test('new tab renders Google and the seven chat services, with one remembered selection', async () => {
   const h = await createHarness({ saved: 'deepseek' });
   assert.deepEqual(h.grid.children.map((button) => button.dataset.service), ['google', ...Array.from(h.catalog.sites, (site) => site.id)]);
   assert.deepEqual(h.grid.children.filter((button) => button.attributes['aria-pressed'] === 'true').map((button) => button.dataset.service), ['deepseek']);
@@ -266,9 +266,9 @@ test('each AI requests automatic delivery of the exact prompt without a clipboar
   }
 });
 
-test('empty input opens any of the seven homepages without clipboard access', async () => {
+test('empty input opens any of the eight homepages without clipboard access', async () => {
   const h = await createHarness({ clipboardMissing: true });
-  for (const [id, home] of [['google', 'https://www.google.com/'], ...Array.from(h.catalog.sites, (site) => [site.id, site.newChatUrl])]) {
+  for (const [id, home] of [['google', 'https://www.google.com/'], ...Array.from(h.catalog.sites, (site) => [site.id, h.catalog.getSendUrl(site.id)])]) {
     const tab = await createHarness({ clipboardMissing: true, saved: id });
     tab.type(' \n\t ');
     tab.elements['launcher-form'].emit('submit');
@@ -335,12 +335,12 @@ test('IME confirmation and Shift+Enter do not submit; normal Enter submits after
   assert.equal(h.records.navigated.length, 1);
 });
 
-test('Option+1–7 works consecutively inside input using physical keys without moving focus or changing text', async () => {
+test('Option+1–8 works consecutively inside input using physical keys without moving focus or changing text', async () => {
   const h = await createHarness();
   h.type('Keep this text');
   h.elements.prompt.focus();
-  const symbols = ['¡', '™', '£', '¢', '∞', '§', '¶'];
-  for (let index = 0; index < 7; index += 1) {
+  const symbols = ['¡', '™', '£', '¢', '∞', '§', '¶', '•'];
+  for (let index = 0; index < 8; index += 1) {
     const event = h.document.emit('keydown', {altKey: true, code: `Digit${index + 1}`, key: symbols[index], target: h.elements.prompt});
     assert.equal(event.defaultPrevented, true);
     assert.equal(h.grid.children[index].attributes['aria-pressed'], 'true');
@@ -356,7 +356,7 @@ test('Option shortcuts refocus the input; plain digits, IME and other modifiers 
   assert.equal(h.document.activeElement, h.elements.prompt);
   const ignored = [
     {altKey: false}, {metaKey: true}, {ctrlKey: true}, {shiftKey: true},
-    {isComposing: true}, {keyCode: 229}, {code: 'Digit8'}, {code: 'KeyQ'},
+    {isComposing: true}, {keyCode: 229}, {code: 'Digit9'}, {code: 'KeyQ'},
   ];
   for (const properties of ignored) {
     const event = h.document.emit('keydown', {altKey: true, code: 'Digit1', key: '¡', ...properties});
@@ -387,12 +387,12 @@ test('navigation errors keep the prompt and restore controls', async () => {
   assert.equal(h.elements.prompt.disabled, false);
 });
 
-test('multiple mode defaults off, selects seven services on enabling, and restores the single selection on disabling', async () => {
+test('multiple mode defaults off, selects eight services on enabling, and restores the single selection on disabling', async () => {
   const h=await createHarness({saved:'claude'});
   assert.equal(h.elements['multiple-mode'].checked,false);
   h.type('preserve'); h.toggle(true);
   assert.equal(h.grid.children[0].disabled,false);
-  assert.equal(h.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,7);
+  assert.equal(h.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,8);
   h.choose('grok');
   h.toggle(false);
   assert.equal(h.grid.children[2].attributes['aria-pressed'],'true');
@@ -408,16 +408,16 @@ test('multiple mode and its services are remembered for the next new tab', async
   assert.equal(storage['launcher:multiple'],'true');
   const next=await createHarness({storage});
   assert.equal(next.elements['multiple-mode'].checked,true);
-  assert.deepEqual(next.grid.children.filter(button=>button.attributes['aria-pressed']==='true').map(button=>button.dataset.service),['chatgpt','claude','gemini','grok','deepseek']);
+  assert.deepEqual(next.grid.children.filter(button=>button.attributes['aria-pressed']==='true').map(button=>button.dataset.service),['chatgpt','claude','gemini','grok','deepseek','muse']);
   next.toggle(false);
   const single=await createHarness({storage:{...storage,...Object.fromEntries(next.records.stored)}});
   assert.equal(single.elements['multiple-mode'].checked,false);
   single.toggle(true);
-  assert.equal(single.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,5);
+  assert.equal(single.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,6);
 });
 
 test('invalid saved services keep the default and unknown IDs are ignored', async () => {
-  for (const [saved, count] of [['not json', 7], ['{"length":1}', 7], ['["claude","removed","__proto__"]', 1], ['[]', 0]]) {
+  for (const [saved, count] of [['not json', 8], ['{"length":1}', 8], ['["claude","removed","__proto__"]', 1], ['[]', 0]]) {
     const h=await createHarness({storage:{'launcher:multiple':'true','launcher:services':saved}});
     assert.equal(h.grid.children.filter(button=>button.attributes['aria-pressed']==='true').length,count,saved);
   }
@@ -437,7 +437,7 @@ test('select all toggles every service and is saved', async () => {
   selectAll.emit('click');
   assert.equal(h.grid.children.every(button=>button.attributes['aria-pressed']==='true'),true);
   assert.equal(h.document.activeElement,h.elements.prompt);
-  assert.equal(JSON.parse(h.records.stored.at(-1)[1]).length,7);
+  assert.equal(JSON.parse(h.records.stored.at(-1)[1]).length,8);
   h.elements['launcher-form'].emit('submit'); await h.settle();
   assert.equal(selectAll.disabled,true);
   selectAll.emit('click');
@@ -460,7 +460,7 @@ test('multiple mode submits only selected services and disables empty selections
   h.elements['launcher-form'].emit('submit'); await h.settle();
   const sent=h.records.messages.find(message=>message.action==='launch-prompt');
   assert.equal(sent.multiple,true);
-  assert.deepEqual(sent.siteIds,['google','chatgpt','gemini','grok','deepseek','doubao']);
+  assert.deepEqual(sent.siteIds,['google','chatgpt','gemini','grok','deepseek','doubao','muse']);
   const empty=await createHarness(); empty.toggle(true); empty.type('test');
   for(const site of empty.catalog.launcherServices) empty.choose(site.id);
   assert.equal(empty.elements['submit-button'].disabled,true);
@@ -713,14 +713,14 @@ const pressedIds = (h) => h.grid.children.filter((button) => button.attributes['
 
 test('the options layout orders and hides services, and Alt + number follows the visible order', async () => {
   const h = await createHarness({ storage: layoutStorage(['claude', 'google', 'gemini'], ['chatgpt']) });
-  assert.deepEqual(h.grid.children.map((button) => button.dataset.service), ['claude', 'google', 'gemini', 'grok', 'deepseek', 'doubao']);
-  assert.deepEqual(h.grid.children.map((button) => button.attributes['aria-keyshortcuts']), ['Alt+1', 'Alt+2', 'Alt+3', 'Alt+4', 'Alt+5', 'Alt+6']);
-  assert.equal(h.elements['service-shortcuts'].textContent, 'Alt / Option + 1–6');
-  assert.deepEqual([h.grid.style['--service-count'], h.grid.style['--service-columns-narrow'], h.grid.style['--service-columns-small']], ['6', '4', '3']);
+  assert.deepEqual(h.grid.children.map((button) => button.dataset.service), ['claude', 'google', 'gemini', 'grok', 'deepseek', 'doubao', 'muse']);
+  assert.deepEqual(h.grid.children.map((button) => button.attributes['aria-keyshortcuts']), ['Alt+1', 'Alt+2', 'Alt+3', 'Alt+4', 'Alt+5', 'Alt+6', 'Alt+7']);
+  assert.equal(h.elements['service-shortcuts'].textContent, 'Alt / Option + 1–7');
+  assert.deepEqual([h.grid.style['--service-count'], h.grid.style['--service-columns-narrow'], h.grid.style['--service-columns-small']], ['7', '4', '3']);
   assert.deepEqual(pressedIds(h), ['claude'], 'the first visible service is the default');
   h.document.emit('keydown', { altKey: true, code: 'Digit2', key: '™' });
   assert.deepEqual(pressedIds(h), ['google']);
-  assert.equal(h.document.emit('keydown', { altKey: true, code: 'Digit7', key: '¶' }).defaultPrevented, undefined);
+  assert.equal(h.document.emit('keydown', { altKey: true, code: 'Digit8', key: '•' }).defaultPrevented, undefined);
   assert.deepEqual(pressedIds(h), ['google']);
 });
 
@@ -742,7 +742,7 @@ test('multiple mode sends visible choices in display order and keeps hidden choi
   const selectAll = h.elements['select-all'];
   assert.equal(selectAll.textContent, 'Select all');
   selectAll.emit('click');
-  assert.equal(pressedIds(h).length, 6);
+  assert.equal(pressedIds(h).length, 7);
   selectAll.emit('click');
   assert.deepEqual(pressedIds(h), []);
   assert.deepEqual(h.records.stored.at(-1), ['launcher:services', '["chatgpt"]']);
@@ -756,7 +756,7 @@ test('an open launcher applies a layout saved from the options page', async () =
   const h = await createHarness({ saved: 'chatgpt', storage });
   h.type('keep this draft');
   assert.deepEqual(pressedIds(h), ['chatgpt']);
-  Object.assign(storage, layoutStorage(['deepseek', 'google'], ['chatgpt', 'claude', 'gemini', 'grok', 'doubao']));
+  Object.assign(storage, layoutStorage(['deepseek', 'google'], ['chatgpt', 'claude', 'gemini', 'grok', 'doubao', 'muse']));
   h.window.emit('storage', { key: 'launcher:layout' });
   assert.deepEqual(h.grid.children.map((button) => button.dataset.service), ['deepseek', 'google']);
   assert.deepEqual(pressedIds(h), ['deepseek']);
@@ -765,7 +765,7 @@ test('an open launcher applies a layout saved from the options page', async () =
   assert.equal(h.elements.prompt.value, 'keep this draft');
   delete storage['launcher:layout'];
   h.window.emit('storage', { key: 'launcher:layout' });
-  assert.equal(h.grid.children.length, 7);
+  assert.equal(h.grid.children.length, 8);
   assert.deepEqual(pressedIds(h), ['deepseek'], 'a still-visible choice is kept');
 });
 

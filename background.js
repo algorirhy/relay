@@ -190,7 +190,7 @@ async function prepareNewChat(site, job, openTab) {
   if (!job.multiple && !isLauncherTab(await chrome.tabs.get(job.tabId))) {
     throw new Error('The launcher tab was changed before sending.');
   }
-  const url = site.aiModeUrl || RelaySites.getNewChatUrl(site.id, accountTab?.url);
+  const url = site.aiModeUrl || RelaySites.getSendUrl(site.id, accountTab?.url);
   const tab = await (job.multiple ? openTab(url) : chrome.tabs.update(job.tabId, { url }));
   return { tabId: tab?.id, url };
 }
@@ -360,7 +360,7 @@ async function checkService(siteId, windowId) {
   const site = RelaySites.getSite(siteId);
   if (!site) throw new Error('This service cannot be checked.');
   const accountTab = site.preserveGoogleAccountPath ? await findFirstSiteTab(site, windowId) : null;
-  const url = RelaySites.getNewChatUrl(siteId, accountTab?.url);
+  const url = RelaySites.getSendUrl(siteId, accountTab?.url);
   const { id: tabId } = await createTab(url, windowId);
   const page = await waitForDestination(siteId, tabId, url);
   const timeout = 45 * 1000;

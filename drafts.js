@@ -17,6 +17,7 @@
     '[data-xid="aim-mars-turn-root"]', // Google AI Mode: one question with its answer.
     '[data-testid="send_message"]', // Doubao
     '.ds-message:not(:has(.ds-markdown))', // DeepSeek: only answers contain Markdown.
+    '[data-message-role="user"]', // Muse
   ];
 
   const normalize = (text) => text.trim().replace(/\s+/g, ' ');
@@ -44,10 +45,11 @@
     return { count: largest(groups), images: largest(images), labels, fileNames };
   }
 
-  // Some file cards have no attribute to select, only the file name as text.
+  // Some file cards have no attribute to select, only the file name as text or,
+  // when the text is split to shorten it, as a tooltip.
   function showsFileName(root, name) {
     return [...(root?.querySelectorAll('*') || [])].some((element) => (
-      !element.childElementCount && element.textContent.trim() === name &&
+      (element.getAttribute('title') === name || (!element.childElementCount && element.textContent.trim() === name)) &&
       !element.closest('textarea, [contenteditable="true"]')
     ));
   }
@@ -80,7 +82,13 @@
     throw error;
   }
 
-  const messageText = (message) => message.innerText || message.textContent || '';
+  function messageText(message) {
+    const text = message.innerText || message.textContent || '';
+    // Muse replaces a message outside the view with one labeled line, such as
+    // "User message: …".
+    return message.querySelector?.('[data-message-accessibility-surrogate]')
+      ? text.replace(/^[^:：\n]{1,40}[:：]\s*/, '') : text;
+  }
 
   function findMessages() {
     return [...new Set(messageSelectors.flatMap((selector) => [...document.querySelectorAll(selector)]))];
@@ -91,7 +99,7 @@
     return findMessages().map((message) => normalize(messageText(message)).length);
   }
 
-  function matchingMessageCount(prompt, files) {
+  function matchingMessages(prompt, files) {
     const lines = (text) => text.split('\n').map(normalize).filter(Boolean);
     const wanted = normalize(prompt);
     const wantedLines = lines(prompt).join('\n');
@@ -103,7 +111,16 @@
       const shown = text.split('\n').map((line) => line.trim());
       return files.every(({ name }) => shown.includes(name)) ||
         (files.every(({ type }) => type.startsWith('image/')) && message.querySelectorAll?.('img').length === files.length);
-    }).length;
+    });
+  }
+
+  // Call before clicking Send. The result tells whether a matching message has
+  // appeared since. A count is not enough in a chat with history, which can
+  // unload an old copy of the prompt while it adds the new one.
+  function watchForMessage(prompt, files) {
+    const identify = (message) => message.getAttribute?.('data-message-id') || message;
+    const before = new Set(matchingMessages(prompt, files).map(identify));
+    return () => matchingMessages(prompt, files).some((message) => !before.has(identify(message)));
   }
 
   // Read a composer's text in either extension world. Compare it with sameText.
@@ -192,6 +209,6 @@
   }
 
   globalThis.RelayDrafts = Object.freeze({
-    readEditorText, sameText, requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessageCount, messageLengths, trackInserted, finishCheck, withCleanup,
+    readEditorText, sameText, requireEmptyText, requireEmptyAttachments, attachmentsMatch, matchingMessages, watchForMessage, messageLengths, trackInserted, finishCheck, withCleanup,
   });
 })();
