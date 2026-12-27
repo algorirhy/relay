@@ -21,7 +21,7 @@ The Relay mark was generated with ImageGen and exported as transparent PNGs. Chr
 | `doubao.svg` | `doubao-color.svg` |
 | `muse.svg` | `muse-color.svg` |
 
-Upstream paths are `packages/static-svg/icons/`. The marks identify their respective providers and do not imply affiliation. Monochrome ChatGPT and Grok marks are inverted in system dark mode for visibility.
+Upstream paths are `packages/static-svg/icons/`. Claude Duet reuses `claude.svg` and is distinguished by name in the launcher. The marks identify their respective providers and do not imply affiliation. Monochrome ChatGPT and Grok marks are inverted in system dark mode for visibility.
 
 ## UI icons
 

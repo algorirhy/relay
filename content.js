@@ -431,7 +431,7 @@
   }
 
   function composerRoot(site, editor) {
-    const form = editor.closest('form');
+    const form = (site.composerSelector && editor.closest(site.composerSelector)) || editor.closest('form');
     if (form) return form;
     let container = editor.parentElement;
     for (let depth = 0; container && depth < 6; depth += 1, container = container.parentElement) {
@@ -702,11 +702,12 @@
     const events = [];
     let lastPage = '';
     const describePage = () => {
-      const { message } = currentSite()?.backgroundConversation || {};
+      const site = currentSite();
+      const rowSelector = site?.backgroundConversation?.message || site?.historySelector;
       return {
         page: RelaySites.describeUrl(window.location.href),
         messages: RelayDrafts.messageLengths().length,
-        ...(message ? { rows: document.querySelectorAll(message).length } : {}),
+        ...(rowSelector ? { rows: document.querySelectorAll(rowSelector).length } : {}),
       };
     };
     const add = (event, facts) => {

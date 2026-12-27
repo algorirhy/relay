@@ -9,10 +9,10 @@ const sitesSource = fs.readFileSync(path.join(projectRoot, 'sites.js'), 'utf8');
 const backgroundSource = fs.readFileSync(path.join(projectRoot, 'background.js'), 'utf8');
 
 function siteIdFromUrl(url) {
-  const hostname = new URL(url).hostname;
+  const { hostname, pathname } = new URL(url);
   if (hostname === 'www.google.com') return 'google';
   if (hostname === 'chatgpt.com') return 'chatgpt';
-  if (hostname === 'claude.ai') return 'claude';
+  if (hostname === 'claude.ai') return /^\/duet(?:\/|$)/i.test(pathname) ? 'claude-duet' : 'claude';
   if (hostname === 'gemini.google.com') return 'gemini';
   if (hostname === 'grok.com') return 'grok';
   if (hostname.endsWith('deepseek.com')) return 'deepseek';
@@ -1018,4 +1018,31 @@ test('only the options page can start a service check, and only for a chat servi
   assert.equal(h.runtimeMessageListener({ action: 'check-service', siteId: 'claude' }, { url: 'https://claude.ai/new', tab: { id: 2 } }, () => {}), false);
   assert.equal((await h.request({ action: 'check-service', siteId: 'google' }, optionsPage)).ok, false);
   assert.deepEqual(h.records.created, []);
+});
+
+test('Claude and Claude Duet can send together and fail independently on the same host', async () => {
+  const h = createHarness([launcherTab], { stopSubmitFor: ['claude-duet'] });
+  await h.request({ action: 'launch-prompt', prompt: 'Compare Claude and Duet', siteIds: ['claude', 'claude-duet'], multiple: true });
+  const job = await h.waitForLauncher();
+  assert.equal(job.result.ok, false);
+  assert.deepEqual(h.records.created.map(({ url }) => url), ['https://claude.ai/new', 'https://claude.ai/duet']);
+  assert.deepEqual(
+    Array.from(job.result.results, ({ siteId, status }) => [siteId, status]),
+    [['claude', 'confirmed'], ['claude-duet', 'stopped']],
+  );
+  assert.equal(h.records.submitted.length, 1);
+});
+
+test('a Claude Duet service check opens claude.ai/duet and stops if redirected to Claude or login', async () => {
+  const ready = createHarness([]);
+  assert.equal((await ready.request({ action: 'check-service', siteId: 'claude-duet' }, optionsPage)).ok, true);
+  assert.deepEqual(ready.records.created.map(({ url }) => url), ['https://claude.ai/duet']);
+  assert.equal(ready.records.removed.length, 1);
+
+  for (const redirect of ['https://claude.ai/new', 'https://claude.ai/login']) {
+    const redirected = createHarness([], { afterNavigate: (tab) => { tab.url = redirect; } });
+    assert.equal((await redirected.request({ action: 'check-service', siteId: 'claude-duet' }, optionsPage)).ok, false, redirect);
+    assert.deepEqual(redirected.records.checked, []);
+    assert.deepEqual(redirected.records.removed, []);
+  }
 });

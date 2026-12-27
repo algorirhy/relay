@@ -6,27 +6,56 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.resolve(__dirname, '..', 'drafts.js'), 'utf8');
 
-// Supports the selector forms drafts.js uses: tag, .class, [attr], and [attr op "value" i], with :not([...]).
+// Supports the selector forms drafts.js uses: descendant combinators, tag, .class, [attr], [attr op "value" i], :not(...), and :has(...).
+function matchesSimple(element, part) {
+  const negated = [];
+  const hasSelectors = [];
+  if (part.endsWith(':not(:has(.ds-markdown))')) {
+    return !element.querySelectorAll('.ds-markdown').length && matchesSimple(element, part.replace(':not(:has(.ds-markdown))', ''));
+  }
+  const own = part
+    .replace(/:has\(((?:[^()]+|\([^()]*\))*)\)/g, (_match, inner) => { hasSelectors.push(inner); return ''; })
+    .replace(/:not\(([^)]*)\)/g, (_match, inner) => { negated.push(inner); return ''; });
+  const attribute = (_name) => {
+    const [, name, operator, expected = '', insensitive] = _name.match(/^\[([\w-]+)(?:([*^]?=)"([^"]*)"( i)?)?\]$/);
+    let actual = element.getAttribute(name);
+    if (actual === null) return false;
+    if (!operator) return true;
+    const fold = (value) => insensitive ? value.toLowerCase() : value;
+    actual = fold(actual);
+    return { '=': actual === fold(expected), '^=': actual.startsWith(fold(expected)), '*=': actual.includes(fold(expected)) }[operator];
+  };
+  const tag = own.match(/^[\w-]+/)?.[0];
+  const className = own.match(/^\.([\w-]+)/)?.[1];
+  return (!tag || tag === element.tag) && (!className || element.attributes.class?.split(' ').includes(className)) &&
+    (own.match(/\[[^\]]*\]/g) || []).every(attribute) && !negated.some(attribute) &&
+    hasSelectors.every((inner) => element.querySelectorAll(inner).length > 0);
+}
+
 function matches(element, selector) {
   return selector.split(/,\s*/).some((part) => {
-    const negated = [];
-    if (part.endsWith(':not(:has(.ds-markdown))')) {
-      return !element.querySelectorAll('.ds-markdown').length && matches(element, part.replace(':not(:has(.ds-markdown))', ''));
+    const segments = [];
+    let current = '';
+    let depth = 0;
+    for (const ch of part.trim()) {
+      if (ch === '(' || ch === '[') depth += 1;
+      else if (ch === ')' || ch === ']') depth -= 1;
+      if (ch === ' ' && depth === 0) {
+        if (current) segments.push(current);
+        current = '';
+      } else {
+        current += ch;
+      }
     }
-    const own = part.replace(/:not\(([^)]*)\)/g, (_match, inner) => { negated.push(inner); return ''; });
-    const attribute = (_name) => {
-      const [, name, operator, expected = '', insensitive] = _name.match(/^\[([\w-]+)(?:([*^]?=)"([^"]*)"( i)?)?\]$/);
-      let actual = element.getAttribute(name);
-      if (actual === null) return false;
-      if (!operator) return true;
-      const fold = (value) => insensitive ? value.toLowerCase() : value;
-      actual = fold(actual);
-      return { '=': actual === fold(expected), '^=': actual.startsWith(fold(expected)), '*=': actual.includes(fold(expected)) }[operator];
-    };
-    const tag = own.match(/^[\w-]+/)?.[0];
-    const className = own.match(/^\.([\w-]+)/)?.[1];
-    return (!tag || tag === element.tag) && (!className || element.attributes.class?.split(' ').includes(className)) &&
-      (own.match(/\[[^\]]*\]/g) || []).every(attribute) && !negated.some(attribute);
+    if (current) segments.push(current);
+    if (!matchesSimple(element, segments.at(-1))) return false;
+    let ancestor = element.parent;
+    for (let index = segments.length - 2; index >= 0; index -= 1) {
+      while (ancestor && !matchesSimple(ancestor, segments[index])) ancestor = ancestor.parent;
+      if (!ancestor) return false;
+      ancestor = ancestor.parent;
+    }
+    return true;
   });
 }
 
@@ -149,5 +178,38 @@ test('only a message that was not there before Send confirms it, even if an old 
   page.children = [message('other', 'User message: Another question', surrogate())];
   assert.equal(appeared(), false);
   page.children = [message('new', 'User message: Same question', surrogate())];
+  assert.equal(appeared(), true);
+});
+
+test('Claude Duet user messages match by role and side, ignore agent quotes, and track data-row-id', () => {
+  const duetTurn = (rowId, ariaLabel, side, text) => Object.assign(
+    h('div', { role: 'article', ...(ariaLabel ? { 'aria-label': ariaLabel } : {}) },
+      h('div', { 'data-row-id': rowId },
+        ...(side ? [h('div', { 'data-side': side }, text)] : [h('div', {}, text)])),
+    ),
+    { innerText: text },
+  );
+  const feed = h('div', { role: 'feed' },
+    duetTurn('cmsg_date:0', null, null, 'Same question'),
+    duetTurn('cmsg_old:0', 'You', 'user', 'Same question'),
+    duetTurn('cmsg_agent:0', 'Claude', 'agent', 'Same question'),
+  );
+  const page = h('body', {}, h('div', { 'data-testid': 'messages-thread' }, feed));
+  const { matchingMessages, watchForMessage } = load(page);
+  assert.equal(matchingMessages('Same question', []).length, 1);
+
+  const appeared = watchForMessage('Same question', []);
+  assert.equal(appeared(), false);
+  // A remounted DOM node with the same data-row-id must not count as a new send.
+  feed.children = [
+    duetTurn('cmsg_old:0', '你', 'user', 'Same question'),
+    duetTurn('cmsg_agent2:0', 'Claude', 'agent', 'Same question'),
+  ];
+  for (const child of feed.children) child.parent = feed;
+  assert.equal(appeared(), false);
+  // A new user row with a localized label and new data-row-id confirms delivery.
+  const sent = duetTurn('cmsg_new:0', '你', 'user', 'Same question');
+  sent.parent = feed;
+  feed.children.push(sent);
   assert.equal(appeared(), true);
 });

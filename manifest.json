@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Relay",
   "short_name": "Relay",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Search Google or send prompts and files to one or more AI services from your Chrome new tab.",
   "homepage_url": "https://github.com/algorirhy/relay",
   "permissions": ["tabs", "tabGroups", "contextMenus", "notifications", "storage"],

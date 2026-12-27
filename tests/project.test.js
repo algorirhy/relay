@@ -17,11 +17,11 @@ function loadSiteCatalog() {
   return context.RelaySites;
 }
 
-test('site catalog has the required seven chatbots in display order', () => {
+test('site catalog has the required eight chatbots in display order', () => {
   const catalog = loadSiteCatalog();
   assert.deepEqual(
     Array.from(catalog.sites, (site) => site.name),
-    ['ChatGPT', 'Claude', 'Gemini', 'Grok', 'DeepSeek', 'Doubao', 'Muse'],
+    ['ChatGPT', 'Claude', 'Gemini', 'Grok', 'DeepSeek', 'Doubao', 'Muse', 'Claude Duet'],
   );
 
 });
@@ -29,6 +29,13 @@ test('site catalog has the required seven chatbots in display order', () => {
 test('site catalog recognizes supported URLs and rejects unsupported URLs', () => {
   const catalog = loadSiteCatalog();
   assert.equal(catalog.findSiteByUrl('https://chatgpt.com/c/123').id, 'chatgpt');
+  assert.equal(catalog.findSiteByUrl('https://claude.ai/new').id, 'claude');
+  assert.equal(catalog.findSiteByUrl('https://claude.ai/chat/123').id, 'claude');
+  assert.equal(catalog.findSiteByUrl('https://claude.ai/login?returnTo=%2Fduet').id, 'claude');
+  assert.equal(catalog.findSiteByUrl('https://claude.ai/duets').id, 'claude');
+  assert.equal(catalog.findSiteByUrl('https://claude.ai/duet').id, 'claude-duet');
+  assert.equal(catalog.findSiteByUrl('https://claude.ai/duet/').id, 'claude-duet');
+  assert.equal(catalog.findSiteByUrl('https://claude.ai/duet/session/123').id, 'claude-duet');
   assert.equal(catalog.findSiteByUrl('https://chat.deepseek.com/a/chat/123').id, 'deepseek');
   assert.equal(catalog.findSiteByUrl('https://www.doubao.com/chat/123').id, 'doubao');
   assert.equal(catalog.findSiteByUrl('https://muse.ai/thread/new').id, 'muse');
@@ -66,10 +73,25 @@ test('Muse prompts go to its main chat, and only a saved side chat can be delete
   for (const other of ['/', '/thread/new']) assert.equal(path.test(other), false, other);
 });
 
+test('Claude Duet prompts go to claude.ai/duet, new-chat opens Claude, and chat deletion is disabled', () => {
+  const catalog = loadSiteCatalog();
+  const duetUrl = 'https://claude.ai/duet';
+  assert.equal(catalog.getSendUrl('claude-duet'), duetUrl);
+  assert.equal(catalog.getLaunchUrl('claude-duet', 'question'), duetUrl);
+  assert.equal(catalog.getNewChatUrl('claude-duet'), 'https://claude.ai/new');
+  assert.equal(catalog.isFreshDestination('claude-duet', duetUrl, duetUrl), true);
+  assert.equal(catalog.isFreshDestination('claude-duet', duetUrl, `${duetUrl}/`), true);
+  assert.equal(catalog.isFreshDestination('claude-duet', duetUrl, 'https://claude.ai/new'), false);
+  assert.equal(catalog.isFreshDestination('claude-duet', duetUrl, 'https://claude.ai/login'), false);
+  assert.equal(catalog.getSite('claude-duet').chatDeletion, undefined);
+  assert.equal(catalog.getSite('claude-duet').backgroundConversation, undefined);
+});
+
 test('page descriptions for the delivery log leave out IDs, accounts and search terms', () => {
   const { describeUrl } = loadSiteCatalog();
   assert.equal(describeUrl('https://claude.ai/chat/01234567-89ab-4cde-8f01-23456789abcd'), 'claude.ai/chat/…');
   assert.equal(describeUrl('https://claude.ai/new'), 'claude.ai/new');
+  assert.equal(describeUrl('https://claude.ai/duet'), 'claude.ai/duet');
   assert.equal(describeUrl('https://gemini.google.com/u/1/app/1a2b3c4d5e6f7a8b'), 'gemini.google.com/u/…/app/…');
   assert.equal(describeUrl('https://www.google.com/search?udm=50&q=secret#x'), 'www.google.com/search');
   assert.equal(describeUrl(undefined), '');
@@ -107,7 +129,7 @@ test('manifest loads shared config before the content script', () => {
     world: 'MAIN',
   });
   const catalog = loadSiteCatalog();
-  assert.deepEqual(manifest.content_scripts[2].matches, Array.from(catalog.sites).flatMap((site) => [...site.tabPatterns]));
+  assert.deepEqual(manifest.content_scripts[2].matches, [...new Set(Array.from(catalog.sites).flatMap((site) => [...site.tabPatterns]))]);
   for (const entry of manifest.content_scripts.slice(1)) {
     assert.deepEqual(entry.js, ['sites.js', 'attachments.js', 'drafts.js', 'content.js']);
   }
@@ -183,9 +205,9 @@ test('product branding stays consistent across customer-facing surfaces', () => 
 });
 
 
-test('launcher catalog includes Google alongside the seven chat services', () => {
+test('launcher catalog includes Google alongside the eight chat services', () => {
   const catalog=loadSiteCatalog();
-  assert.equal(catalog.sites.length,7);
+  assert.equal(catalog.sites.length,8);
   assert.equal(catalog.getSite('google'),null);
   assert.deepEqual(Array.from(catalog.launcherServices,site=>site.id),['google',...Array.from(catalog.sites,site=>site.id)]);
   const query='  中文 & 日本語 + #  ';
@@ -193,9 +215,11 @@ test('launcher catalog includes Google alongside the seven chat services', () =>
   assert.equal(catalog.getLaunchUrl('google',' '),'https://www.google.com/');
 });
 
-test('every service packages a distinct local SVG without executable or remote content', () => {
+test('every service packages a valid local SVG without executable or remote content', () => {
   const catalog = loadSiteCatalog();
   const paths = Array.from(catalog.launcherServices, (service) => service.icon);
+  // Claude Duet shares Claude's icon; all other services have distinct SVGs.
+  assert.equal(catalog.getSite('claude-duet').icon, catalog.getSite('claude').icon);
   assert.equal(new Set(paths).size, 8);
   for (const iconPath of paths) {
     assert.match(iconPath, /^icons\/services\/[a-z]+\.svg$/);

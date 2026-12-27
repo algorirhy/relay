@@ -22,7 +22,7 @@ function createHarness({
   keepPromptOnConfirm = false, initialAttachments = [], showUploads = true,
   pageBlockedByDialog = false, sendBlocked = false, uploadingSelectors = [], previewsOutsideSendRow = false,
   sendsThroughForm = false, sendInForm = sendsThroughForm,
-  staticComposerUntil = 0, inputSelectors = ['#editor'],
+  staticComposerUntil = 0, inputSelectors = ['#editor'], composerSelector, sendSelectors = ['#send'],
   backgroundConversation, visibilityState = 'visible', startUrl, urlOnSend, draftReturnsAfter = 0,
   history = [], historyAt = 0,
 } = {}) {
@@ -75,7 +75,10 @@ function createHarness({
     getClientRects() { return [{}]; }
     matches() { return false; }
     get parentElement() { return previewsOutsideSendRow ? sendRow : null; }
-    closest(selector) { return selector === 'form' && !previewsOutsideSendRow ? composer : null; }
+    closest(selector) {
+      if (composerSelector && selector === composerSelector) return composer;
+      return selector === 'form' && !previewsOutsideSendRow && !composerSelector ? composer : null;
+    }
     focus() { document.activeElement = this; }
     addEventListener(event, listener) { this.listeners.set(event, listener); }
     removeEventListener(event) { this.listeners.delete(event); }
@@ -170,7 +173,7 @@ function createHarness({
   const composer = {
     querySelector: () => null,
     querySelectorAll(selector) {
-      if (selector === '#send') return [sendButton];
+      if (selector === sendSelectors[0]) return [sendButton];
       if (selector.split(', ').includes(uploadingSelectors[0] || '[role="progressbar"]')) return clock < uploadReadyAt ? [uploadProgress] : [];
       if (selector === '[data-file-name], [data-filename]') {
         return uploadedNames.map((name) => ({ textContent: name, getAttribute: () => null }));
@@ -231,8 +234,9 @@ function createHarness({
   const site = {
     id: google ? 'google' : 'chatgpt',
     name: google ? 'Google AI Mode' : 'ChatGPT',
+    composerSelector,
     inputSelectors,
-    sendSelectors: ['#send'],
+    sendSelectors,
     attachmentButtonSelectors: [],
     attachmentButtonTexts: [],
     uploadingSelectors,
@@ -258,7 +262,8 @@ function createHarness({
           return excluded && staticComposer.id.endsWith(excluded) ? [] : [staticComposer];
         }
       }
-      if (selector === '#send') return [sendButton];
+      if (selector === sendSelectors[0]) return [sendButton];
+      if (selector === '#history') return messages;
       if (selector === 'input[type="file"]') return fileInputs;
       if (selector === '[data-message-author-role="user"]') return messages;
       return [];
@@ -857,4 +862,18 @@ test('an unconfirmed form submission is not repeated', async () => {
   assert.equal((await harness.submit('Once')).ok, false);
   assert.equal(harness.formSubmitCount(), 1);
   assert.equal(harness.clickCount(), 0);
+});
+
+test('a site without a form locates its composer by composerSelector and logs history rows', async () => {
+  const duet = catalog.RelaySites.getSite('claude-duet');
+  const harness = createHarness({
+    composerSelector: duet.composerSelector,
+    sendSelectors: [duet.sendSelectors[0]],
+    history: ['Earlier prompt'],
+    historyAt: 500,
+  });
+  const result = await harness.submit('New Duet prompt');
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.trace.at(-1).rows, 2);
+  assert.equal(harness.clickCount(), 1);
 });

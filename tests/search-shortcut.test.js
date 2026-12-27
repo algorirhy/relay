@@ -108,7 +108,7 @@ test('Gemini still opens chat search and leaves composing and other chords alone
 
 test('ordinary Google and providers with native chat search keep their own key event', () => {
   for (const url of [
-    'https://www.google.com/search?q=test', 'https://chatgpt.com/', 'https://claude.ai/new',
+    'https://www.google.com/search?q=test', 'https://chatgpt.com/', 'https://claude.ai/new', 'https://claude.ai/duet',
     'https://grok.com/', 'https://chat.deepseek.com/', 'https://www.doubao.com/chat/', 'https://muse.ai/thread/new',
   ]) {
     const page = createPage({ url });
@@ -118,10 +118,11 @@ test('ordinary Google and providers with native chat search keep their own key e
 });
 
 test('new chat runs only from the Chrome command, leaving page keydowns alone', () => {
-  const chat = 'https://claude.ai/chat/1';
-  const page = createPage({ url: chat });
-  assert.equal(page.keydown({ key: 'O', shiftKey: true }).defaultPrevented, false);
-  assert.equal(page.window.location.href, chat);
-  assert.equal(page.sendMessage({ action: 'new-chat' })?.ok, true);
-  assert.equal(page.window.location.href, 'https://claude.ai/new');
+  for (const url of ['https://claude.ai/chat/1', 'https://claude.ai/duet']) {
+    const page = createPage({ url });
+    assert.equal(page.keydown({ key: 'O', shiftKey: true }).defaultPrevented, false);
+    assert.equal(page.window.location.href, url);
+    assert.equal(page.sendMessage({ action: 'new-chat' })?.ok, true);
+    assert.equal(page.window.location.href, 'https://claude.ai/new');
+  }
 });

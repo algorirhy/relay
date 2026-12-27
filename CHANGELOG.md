@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 — 2026-12-27
+
+### Services
+
+- Add [Claude Duet](https://claude.ai/duet) as a separate destination after Muse (`Option+9` / `Alt+9`), so it can be sent alongside regular Claude. Relay sends to `claude.ai/duet`, confirms delivery only from a new user message, keeps the delete shortcut disabled there, and lets `⌘⇧O` / `Ctrl+Shift+O` open a regular Claude chat. Claude Duet starts visible at the end of the launcher, and an existing multiple-service selection does not include it until you choose it.
+
 ## 2.1.0 — 2026-12-27
 
 ### Services

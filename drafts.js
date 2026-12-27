@@ -18,6 +18,8 @@
     '[data-testid="send_message"]', // Doubao
     '.ds-message:not(:has(.ds-markdown))', // DeepSeek: only answers contain Markdown.
     '[data-message-role="user"]', // Muse
+    '[data-testid="messages-thread"] [role="article"][aria-label="You"]', // Claude Duet
+    '[data-testid="messages-thread"] [role="article"]:has([data-side]:not([data-side="agent"]))', // Claude Duet (any UI language)
   ];
 
   const normalize = (text) => text.trim().replace(/\s+/g, ' ');
@@ -118,7 +120,11 @@
   // appeared since. A count is not enough in a chat with history, which can
   // unload an old copy of the prompt while it adds the new one.
   function watchForMessage(prompt, files) {
-    const identify = (message) => message.getAttribute?.('data-message-id') || message;
+    const identify = (message) => (
+      message.getAttribute?.('data-message-id') ||
+      message.querySelector?.('[data-row-id]')?.getAttribute('data-row-id') ||
+      message
+    );
     const before = new Set(matchingMessages(prompt, files).map(identify));
     return () => matchingMessages(prompt, files).some((message) => !before.has(identify(message)));
   }

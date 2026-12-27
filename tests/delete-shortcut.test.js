@@ -129,3 +129,11 @@ test('delete opens the menu of the current Muse side chat, whose row has no link
   assert.equal(mainChat.keydown().defaultPrevented, false);
   assert.deepEqual(mainChat.clicks, []);
 });
+
+test('delete shortcut is disabled on Claude Duet pages', () => {
+  for (const currentUrl of ['https://claude.ai/duet', 'https://claude.ai/duet/session/123']) {
+    const page = createPage({ currentUrl });
+    assert.equal(page.keydown().defaultPrevented, false, currentUrl);
+    assert.deepEqual(page.clicks, []);
+  }
+});

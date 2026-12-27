@@ -280,10 +280,49 @@
         'button[aria-label="Send"]',
       ],
     },
+    {
+      id: 'claude-duet',
+      icon: 'icons/services/claude.svg',
+      name: 'Claude Duet',
+      hosts: ['claude.ai'],
+      pathPattern: /^\/duet(?:\/|$)/i,
+      // Duet is a continuous chat at claude.ai/duet. Keep chat deletion off
+      // there, and let the new-chat shortcut open a regular Claude chat.
+      sendUrl: 'https://claude.ai/duet',
+      composerSelector: '[data-testid="messages-composer"]',
+      historySelector: '[data-testid="messages-thread"] [data-row-id]',
+      newChatUrl: 'https://claude.ai/new',
+      newChatSelectors: ['a[href="/new"]'],
+      newChatTexts: [],
+      inputSelectors: [
+        '[data-testid="messages-composer"] textarea[data-cds="ChatComposerEditor"]',
+        '[data-testid="messages-composer"] textarea',
+        'textarea[aria-label="Message Claude Duet"]',
+      ],
+      sendSelectors: [
+        '[data-cds-part="send-slot"] button[aria-label*="send" i]',
+        '[data-cds-part="send-slot"] button[aria-label*="submit" i]',
+        '[data-cds-part="send-slot"] button[aria-label*="发送"]',
+        '[data-cds-part="send-slot"] button[aria-label*="送信"]',
+        'button[data-testid="send-button"]',
+        'button[aria-label="Send message"]',
+        'button[aria-label*="send" i]',
+      ],
+      attachmentButtonSelectors: [
+        'button[aria-label="Add context"]',
+        'button[data-testid*="file" i]',
+        'button[aria-label*="attach" i]',
+        'button[aria-label*="file" i]',
+        'button[aria-label*="upload" i]',
+        'button[aria-label*="添加" i]',
+      ],
+      attachmentButtonTexts: ['Add context', 'Attach files', 'Upload file', 'Add content', '添加文件'],
+    },
   ].map((site) => Object.freeze({
     ...site,
     hosts: freezeList(site.hosts),
     ...(site.chatDeletion && { chatDeletion: Object.freeze(site.chatDeletion) }),
+    ...(site.backgroundConversation && { backgroundConversation: Object.freeze(site.backgroundConversation) }),
     tabPatterns: Object.freeze(site.hosts.map((host) => `https://${host}/*`)),
     newChatSelectors: freezeList(site.newChatSelectors),
     newChatTexts: freezeList(site.newChatTexts),
@@ -336,9 +375,12 @@
 
   function findSiteByUrl(url) {
     try {
-      const { protocol, hostname } = new URL(url);
+      const { protocol, hostname, pathname } = new URL(url);
       if (protocol !== 'https:') return null;
-      return frozenSites.find((site) => site.hosts.includes(hostname)) || null;
+      const matches = frozenSites.filter((site) => site.hosts.includes(hostname));
+      return matches.find((site) => site.pathPattern?.test(pathname)) ||
+        matches.find((site) => !site.pathPattern) ||
+        null;
     } catch (_error) {
       return null;
     }

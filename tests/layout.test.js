@@ -14,7 +14,7 @@ function loadLayout() {
 }
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const defaultOrder = ['google', 'chatgpt', 'claude', 'gemini', 'grok', 'deepseek', 'doubao', 'muse'];
+const defaultOrder = ['google', 'chatgpt', 'claude', 'gemini', 'grok', 'deepseek', 'doubao', 'muse', 'claude-duet'];
 
 test('a missing or invalid layout uses the catalog order with every service shown', () => {
   const layout = loadLayout();
@@ -27,10 +27,10 @@ test('a saved layout drops unknown services and appends services it does not lis
   const layout = loadLayout();
   const parsed = layout.parse(JSON.stringify({ order: ['doubao', 'removed', 'claude', 'doubao'], hidden: ['chatgpt', 'removed'] }));
   assert.deepEqual(plain(parsed), {
-    order: ['doubao', 'claude', 'google', 'chatgpt', 'gemini', 'grok', 'deepseek', 'muse'],
+    order: ['doubao', 'claude', 'google', 'chatgpt', 'gemini', 'grok', 'deepseek', 'muse', 'claude-duet'],
     hidden: ['chatgpt'],
   });
-  assert.deepEqual(Array.from(layout.visibleServices(parsed), ({ id }) => id), ['doubao', 'claude', 'google', 'gemini', 'grok', 'deepseek', 'muse']);
+  assert.deepEqual(Array.from(layout.visibleServices(parsed), ({ id }) => id), ['doubao', 'claude', 'google', 'gemini', 'grok', 'deepseek', 'muse', 'claude-duet']);
   assert.deepEqual(plain(layout.parse(layout.serialize(parsed))), plain(parsed));
 });
 
@@ -44,7 +44,7 @@ test('moving clamps to the list and hiding always keeps one service visible', ()
   let current = layout.parse(null);
   current = layout.move(current, 'doubao', 0);
   current = layout.move(current, 'google', 99);
-  assert.deepEqual(plain(current.order), ['doubao', 'chatgpt', 'claude', 'gemini', 'grok', 'deepseek', 'muse', 'google']);
+  assert.deepEqual(plain(current.order), ['doubao', 'chatgpt', 'claude', 'gemini', 'grok', 'deepseek', 'muse', 'claude-duet', 'google']);
   assert.equal(layout.move(current, 'removed', 0), current);
   for (const id of defaultOrder.slice(1)) current = layout.setHidden(current, id, true);
   assert.deepEqual(plain(current.hidden), defaultOrder.slice(1));
