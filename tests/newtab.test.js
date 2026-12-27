@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
-async function createHarness({ saved = null, storage = {}, search = '', session = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0, platform = 'MacIntel', optionsTab = null } = {}) {
+async function createHarness({ saved = null, storage = {}, search = '', session = {}, storageFails = false, clipboardFails = false, clipboardMissing = false, submitGate = null, rejectLaunch = false, loseAcknowledgement = false, initialJob = null, restoredAttachments = [], navigationFails = false, pollFailures = 0, platform = 'MacIntel', optionsTab = null, diskVersion = '2.0.0', local = {}, otherPages = [] } = {}) {
   class Element {
     constructor(tagName = 'div') {
       this.tagName = tagName;
@@ -47,7 +47,7 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
   document.getElementById = (id) => elements[id];
   document.querySelector = () => grid;
   document.createElement = (tagName) => new Element(tagName);
-  const records = { navigated: [], copied: [], stored: [], messages: [], tabs: [] };
+  const records = { navigated: [], copied: [], stored: [], messages: [], tabs: [], reloads: 0 };
   const timers = [];
   const window = Object.assign(new Element('window'), {
     setTimeout(callback) { timers.push(callback); },
@@ -70,6 +70,7 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
     atob,
     setTimeout, clearTimeout,
     document,
+    fetch: async () => ({ json: async () => ({ version: diskVersion }) }),
     FileReader: class {
       readAsDataURL(file) {
         if (file.readError) this.onerror();
@@ -89,17 +90,23 @@ async function createHarness({ saved = null, storage = {}, search = '', session 
     chrome: {
       tabs: {
         async query({ url }) { return optionsTab && url === 'chrome-extension://test/options.html' ? [optionsTab] : []; },
-        async getCurrent() { return { id: 5, index: 2 }; },
+        async getCurrent() { return { id: 5, index: 2, windowId: 1, active: true, url: 'chrome://newtab/' }; },
         async create(properties) { records.tabs.push(['create', { ...properties }]); },
         async update(id, properties) { records.tabs.push(['update', id, { ...properties }]); },
       },
       commands: { async getAll() { return [{ name: 'focus-relay', shortcut: 'Customized' }]; } },
-      storage: { session: {
-        async get(key) { return { [key]: session[key] }; },
+      extension: { getViews: () => [window, ...otherPages] },
+      storage: { local: {
+        async get(key) { return { [key]: local[key] }; },
+        async set(values) { Object.assign(local, JSON.parse(JSON.stringify(values))); },
+      }, session: {
+        async get(key) { return key === null ? session : { [key]: session[key] }; },
         async remove(key) { delete session[key]; },
       } },
       runtime: {
         getURL: (path) => `chrome-extension://test/${path}`,
+        getManifest: () => ({ version: '2.0.0' }),
+        reload() { records.reloads += 1; },
         onMessage: { addListener(listener) { runtimeMessageListener = listener; } },
         async sendMessage(message) {
           records.messages.push(JSON.parse(JSON.stringify(message)));
@@ -826,4 +833,47 @@ test('service button tooltips match the platform modifier key', async () => {
   const win = await createHarness({ platform: 'Win32' });
   assert.equal(win.grid.children[0].title, 'Alt+1');
   assert.equal(win.grid.children[0].attributes['aria-keyshortcuts'], 'Alt+1');
+});
+
+test('a launcher newer than its worker reloads Relay before asking the old worker anything', async () => {
+  const local = {};
+  const h = await createHarness({ diskVersion: '2.1.0', local });
+  assert.equal(h.records.reloads, 1);
+  assert.deepEqual(local['reopen-launcher'], {
+    version: '2.1.0', tabId: 5, windowId: 1, index: 2, active: true, url: 'chrome://newtab/',
+  });
+  assert.deepEqual(h.records.messages, []);
+  assert.equal((await createHarness()).records.reloads, 0);
+});
+
+test('an update does not reload Relay twice for the same version', async () => {
+  const h = await createHarness({ diskVersion: '2.1.0', local: { 'reopen-launcher': { version: '2.1.0' } } });
+  assert.equal(h.records.reloads, 0);
+  assert.equal(h.elements.prompt.disabled, false);
+});
+
+const relayPage = (prompt, files = 0) => ({ document: { getElementById: (id) => ({
+  prompt: { value: prompt }, 'attachment-list': { childElementCount: files },
+})[id] } });
+for (const [name, options] of [
+  ['another launcher holds text', { otherPages: [relayPage('draft')] }],
+  ['another launcher holds files', { otherPages: [relayPage('', 1)] }],
+  ['a delivery is running', { session: { 'launcher:9': { state: 'pending', prompt: 'x' } } }],
+  ['a failed delivery keeps its draft', { session: { 'launcher:9': { state: 'complete', prompt: 'x' } } }],
+  ['selected text is waiting for its launcher', { session: { 'prefill:token': 'x' } }],
+]) {
+  test(`an update does not reload Relay while ${name}`, async () => {
+    const h = await createHarness({ diskVersion: '2.1.0', ...options });
+    assert.equal(h.records.reloads, 0);
+    assert.match(h.elements.status.textContent, /Relay was updated/);
+    assert.equal(h.elements.prompt.disabled, false);
+  });
+}
+
+test('empty Relay pages and finished deliveries do not hold back an update', async () => {
+  const h = await createHarness({
+    diskVersion: '2.1.0', otherPages: [relayPage(''), { document: { getElementById: () => null } }],
+    session: { 'launcher:9': { state: 'complete', prompt: '', files: [] } },
+  });
+  assert.equal(h.records.reloads, 1);
 });

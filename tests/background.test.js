@@ -56,6 +56,7 @@ function createHarness(initialTabs, {
     notificationEvents: [],
     removed: [],
     focusedWindows: [],
+    windows: [],
     shortcuts: [],
     menus: [],
   };
@@ -89,6 +90,7 @@ function createHarness(initialTabs, {
         if (localStorageFails) throw new Error('Local storage unavailable');
         Object.assign(local, JSON.parse(JSON.stringify(values)));
       },
+      async remove(key) { delete local[key]; },
     }, session: {
       async get(key) {
         const snapshot = session[key];
@@ -140,6 +142,7 @@ function createHarness(initialTabs, {
     },
     windows: {
       async update(windowId, properties) { records.focusedWindows.push({ windowId, ...properties }); },
+      async create({ url }) { records.windows.push(url); },
     },
     tabs: {
       onRemoved: { addListener(listener) { tabRemovedListener = listener; } },
@@ -966,6 +969,24 @@ test('delivery continues with ungrouped tabs when grouping fails', async () => {
   assert.equal(job.result.ok, true);
   assert.equal(h.records.created.length, 2);
   assert.equal(job.groupId, undefined);
+});
+
+test('after an update Relay reopens where its launcher was, once', async () => {
+  const place = { version: '2.1.0', tabId: 1, windowId: 3, index: 2, active: true, url: 'chrome://newtab/' };
+  const reopen = async (tabs, options) => {
+    const h = createHarness(tabs, { initialLocal: { 'reopen-launcher': place }, ...options });
+    h.installedListener();
+    await new Promise(setImmediate);
+    h.installedListener();
+    await new Promise(setImmediate);
+    return h.records;
+  };
+  // Chrome turned the new tab into its own page.
+  assert.deepEqual((await reopen([{ id: 1, windowId: 3, url: 'chrome://new-tab-page/' }])).updated, [{ tabId: 1, url: place.url }]);
+  // Chrome closed the tab, or its whole window.
+  assert.deepEqual((await reopen([])).created.map(({ windowId, index, active, url }) => ({ windowId, index, active, url })),
+    [{ windowId: 3, index: 2, active: true, url: place.url }]);
+  assert.deepEqual((await reopen([], { failCreateFor: ['chrome://newtab/'] })).windows, [place.url]);
 });
 
 test('Ask with Relay opens a launcher next to the page with the selection in session memory only', async () => {

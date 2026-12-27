@@ -604,7 +604,37 @@
     }
   }
 
+  // An unpacked copy changes on disk while its old worker keeps running. This page
+  // is read from disk, so it can offer services and requests the worker rejects.
+  // Reload the extension before the user types; background.js reopens Relay.
+  // Reloading discards drafts and stops deliveries, so leave those alone.
+  async function reloadOutdatedWorker() {
+    const key = RelaySites.reopenLauncherKey;
+    try {
+      const manifest = await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json();
+      if (manifest.version === chrome.runtime.getManifest().version) return false;
+      if ((await chrome.storage.local.get(key))[key]?.version === manifest.version) return false;
+      const hasDraft = (page) => page !== window &&
+        (page.document.getElementById('prompt')?.value.trim() || page.document.getElementById('attachment-list')?.childElementCount);
+      const records = Object.entries(await chrome.storage.session.get(null));
+      if (chrome.extension.getViews({ type: 'tab' }).some(hasDraft) || records.some(([name, record]) => (
+        name.startsWith('prefill:') || (name.startsWith('launcher:') && (record.state === 'pending' || record.prompt || record.files?.length))
+      ))) {
+        status.textContent = 'Relay was updated. Finish or close your other Relay drafts, then refresh this tab to use the new version.';
+        return false;
+      }
+      const { id: tabId, windowId, index, active, url } = await chrome.tabs.getCurrent();
+      await chrome.storage.local.set({ [key]: { version: manifest.version, tabId, windowId, index, active, url } });
+      chrome.runtime.reload();
+      return true;
+    } catch (error) {
+      console.warn('[Relay] Could not check for an updated version:', error);
+      return false;
+    }
+  }
+
   const restored = (async () => {
+    if (await reloadOutdatedWorker()) return;
     const prefill = takePrefill();
     try {
       const response = await sendRequest({ action: 'launcher-job', restoreDraft: true });

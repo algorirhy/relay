@@ -461,6 +461,7 @@
     isGoogleAiPage,
     getNewChatUrl,
     getSendUrl,
+    reopenLauncherKey: 'reopen-launcher',
     isFreshDestination,
   });
 })();

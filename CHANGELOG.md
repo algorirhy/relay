@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Reload Relay automatically after its files are updated to a new version. A new tab showed the updated services while the old background worker kept running, so sending to a new one stopped with "Select valid destinations before sending". Relay now reloads and reopens before you type, and waits if another Relay tab holds a draft or a delivery is running.
+
 ## 2.2.0 — 2026-12-27
 
 ### Services

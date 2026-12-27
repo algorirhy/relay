@@ -22,7 +22,7 @@ Relay is an open-source Chrome extension that lets you search Google or send the
 3. Click **Load unpacked** and select the extracted folder containing `manifest.json`.
 4. Open a new Chrome tab. You can also pin Relay to the toolbar.
 
-After updating the files, click **Reload** on the extension, refresh any open provider pages, and open a new tab. If another extension replaces the new tab, disable it to use Relay.
+After updating to a new version, open a new tab and Relay reloads itself. If you changed the files without a version change, click **Reload** on the extension. Then refresh any open provider pages. If another extension replaces the new tab, disable it to use Relay.
 
 ## Search Google or start one AI chat
 

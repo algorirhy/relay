@@ -604,10 +604,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 const ASK_MENU_ID = 'ask-with-relay';
 
 chrome.runtime.onInstalled?.addListener(() => {
+  void reopenLauncher().catch((error) => console.error(`${LOG_PREFIX} Could not reopen Relay:`, error));
   chrome.contextMenus?.create({ id: ASK_MENU_ID, title: 'Ask with Relay', contexts: ['selection'] }, () => {
     if (chrome.runtime.lastError) console.error(`${LOG_PREFIX} Could not add the context menu:`, chrome.runtime.lastError.message);
   });
 });
+
+// A launcher that reloaded an outdated Relay left its place here. The reload
+// closed that tab, or turned a real new tab into Chrome's own page.
+async function reopenLauncher() {
+  const key = RelaySites.reopenLauncherKey;
+  const place = (await chrome.storage.local.get(key))[key];
+  if (!place) return;
+  await chrome.storage.local.remove(key);
+  const { tabId, windowId, index, active, url } = place;
+  await chrome.tabs.update(tabId, { url })
+    .catch(() => chrome.tabs.create({ windowId, index, active, url }))
+    // The launcher was the only tab, so its window is gone too.
+    .catch(() => chrome.windows.create({ url }));
+}
 
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== ASK_MENU_ID || !info.selectionText?.trim()) return;
