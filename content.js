@@ -7,6 +7,7 @@
   const LOG_PREFIX = '[Relay]';
   const IS_MAC = navigator.platform.toUpperCase().includes('MAC');
   const ATTACHMENT_TIMEOUT_MS = 120000;
+  const BACKGROUND_CONFIRM_MS = 3000;
   const CHAT_MENU_TIMEOUT_MS = 1200;
   const DELETE_LABEL = /^(?:delete(?: chat| conversation)?|删除(?:对话)?|刪除(?:對話)?|削除|チャットを削除)$/iu;
   const documentToken = Math.random().toString(36).slice(2);
@@ -682,14 +683,15 @@
     return { ok: true, method };
   }
 
-  // Some sites leave the sent message out of the page while its tab is hidden.
-  // There, accept that the fresh chat became a conversation with messages. The
-  // user cannot have opened another conversation in a tab they are not viewing.
+  // Some sites render no messages at all while their tab is hidden. There,
+  // accept that the fresh chat became a conversation and the site emptied its
+  // composer. The user cannot have done either in a tab they are not viewing.
   function openedConversationInBackground(site, startUrl) {
-    const { path, message } = site.backgroundConversation || {};
-    return Boolean(path) && document.visibilityState === 'hidden' &&
-      !path.test(new URL(startUrl).pathname) && path.test(new URL(window.location.href).pathname) &&
-      document.querySelectorAll(message).length > 0;
+    const { path } = site.backgroundConversation || {};
+    if (!path || document.visibilityState !== 'hidden' ||
+        path.test(new URL(startUrl).pathname) || !path.test(new URL(window.location.href).pathname)) return false;
+    const editor = findVisibleElement(site.inputSelectors, isPromptEditor);
+    return Boolean(editor) && !readEditorText(editor).trim();
   }
 
   // Timeline of one delivery for the local log. It records what the page looked
@@ -778,11 +780,15 @@
       delivery.trace.step('send clicked');
 
       const deadline = Date.now() + (files.length ? ATTACHMENT_TIMEOUT_MS : 15000);
+      let openedSince = null;
       while (Date.now() < deadline) {
         delivery.trace.watchPage();
         if (site.id === 'google' ? RelaySites.isGoogleAiPage(window.location.href) : currentSite()?.id === site.id) {
           if (messageAppeared()) return 'button';
-          if (openedConversationInBackground(site, url)) return 'background-conversation';
+          if (!openedConversationInBackground(site, url)) openedSince = null;
+          else openedSince ??= Date.now();
+          // A rejected message returns to the composer, so the state must last.
+          if (openedSince !== null && Date.now() - openedSince >= BACKGROUND_CONFIRM_MS) return 'background-conversation';
         }
         await delay(100);
       }

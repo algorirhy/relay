@@ -58,8 +58,8 @@
         rowTrigger: 'button[aria-haspopup="menu"]',
         deleteItem: '[data-testid="delete-chat-trigger"]',
       },
-      // In a background tab Claude renders only the last message, which can
-      // leave the sent prompt out of the page.
+      // Claude renders no messages in a tab that has never been visible.
+      // `path` confirms sends there; `message` only feeds the delivery log.
       backgroundConversation: {
         path: /^\/chat\/[a-f\d-]+\/?$/i,
         message: '[data-testid="transcript-row"]',

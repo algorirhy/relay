@@ -23,7 +23,7 @@ function createHarness({
   pageBlockedByDialog = false, sendBlocked = false, uploadingSelectors = [], previewsOutsideSendRow = false,
   sendsThroughForm = false, sendInForm = sendsThroughForm,
   staticComposerUntil = 0, inputSelectors = ['#editor'],
-  backgroundConversation, visibilityState = 'visible', startUrl, urlOnSend, rowsOnSend = 0,
+  backgroundConversation, visibilityState = 'visible', startUrl, urlOnSend, draftReturnsAfter = 0,
   history = [], historyAt = 0,
 } = {}) {
   let clock = 0;
@@ -53,6 +53,7 @@ function createHarness({
     if (navigateWhileUploading && uploads.length && clock < uploadReadyAt) {
       window.location.href = 'https://chatgpt.com/c/user-navigation';
     }
+    if (draftReturnsAfter && clickCount && clock - clickTimes[0] >= draftReturnsAfter) editor.value = 'Returned draft';
     if (clock >= confirmationAt) {
       editor.value = '';
       messages.push({ textContent: pendingMessage });
@@ -258,7 +259,6 @@ function createHarness({
         }
       }
       if (selector === '#send') return [sendButton];
-      if (selector === backgroundConversation?.message) return Array(clickCount ? rowsOnSend : 0).fill({});
       if (selector === 'input[type="file"]') return fileInputs;
       if (selector === '[data-message-author-role="user"]') return messages;
       return [];
@@ -485,14 +485,14 @@ test('a chat whose history stays empty still sends, and a repeated prompt is con
   assert.equal(repeated.clickCount(), 1);
 });
 
-// In a hidden tab Claude never renders the sent prompt, only the last message.
+// Claude renders no messages in a tab that has never been visible.
 const claudeInBackground = {
   confirmOnClick: Infinity,
   backgroundConversation: claudeBackgroundConversation,
   visibilityState: 'hidden',
   startUrl: 'https://claude.ai/new',
   urlOnSend: 'https://claude.ai/chat/01234567-89ab-4cde-8f01-23456789abcd',
-  rowsOnSend: 1,
+  changedOnClick: '',
 };
 
 test('Claude in a background tab confirms once the new chat becomes a conversation', async () => {
@@ -500,11 +500,12 @@ test('Claude in a background tab confirms once the new chat becomes a conversati
   const response = await harness.submit('这个问题发出去了吗？');
   assert.equal(response.ok, true);
   assert.equal(response.method, 'background-conversation');
+  assert.equal(response.trace.at(-1).rows, 0);
   assert.equal(harness.clickCount(), 1);
 });
 
 test('a delivery returns a timeline that explains an unconfirmed send without its text', async () => {
-  const harness = createHarness({ ...claudeInBackground, rowsOnSend: 0 });
+  const harness = createHarness({ ...claudeInBackground, changedOnClick: undefined });
   const response = await harness.submit('secret question');
   const trace = JSON.parse(JSON.stringify(response.trace));
   assert.deepEqual(trace.map(({ event }) => event), ['started', 'editor ready', 'prompt filled', 'send clicked', 'page changed', 'failed']);
@@ -526,7 +527,8 @@ test('the timeline shows the length of a message that did not match', async () =
 
 for (const [name, change] of [
   ['the tab is visible, where the prompt itself must appear', { visibilityState: 'visible' }],
-  ['the conversation shows no message', { rowsOnSend: 0 }],
+  ['the composer keeps the prompt', { changedOnClick: undefined }],
+  ['the message returns to the composer', { draftReturnsAfter: 1500 }],
   ['the page stays on the new chat', { urlOnSend: undefined }],
   ['the page was already a conversation', { startUrl: claudeInBackground.urlOnSend }],
 ]) {
