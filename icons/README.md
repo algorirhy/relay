@@ -23,7 +23,7 @@ Except for `duet.svg`, `services/*.svg` come from [Lobe Icons](https://github.co
 
 Upstream paths are `packages/static-svg/icons/`.
 
-Lobe Icons has no Claude Duet mark. `duet.svg` is `apps/web/public/compare/claude-duet.svg` from [Brigade](https://github.com/gmpetrov/brigade), commit `b2605508ee82b409265f78f498e9963fac8d3683`, under its MIT license, also reproduced in `services/LICENSE`. It matches the app icon of Claude Duet by Anthropic on the App Store. Its light tile keeps the black line visible in dark mode.
+Lobe Icons has no Claude Duet mark. `duet.svg` is `apps/web/public/compare/claude-duet.svg` from [Brigade](https://github.com/gmpetrov/brigade), commit `b2605508ee82b409265f78f498e9963fac8d3683`, under its MIT license, also reproduced in `services/LICENSE`. It matches the app icon of Claude Duet by Anthropic on the App Store. Relay removes the app icon's light tile so the mark sits on the page like the others, and the file's own `prefers-color-scheme` rule draws the line light in system dark mode.
 
 The marks identify their respective providers and do not imply affiliation. Monochrome ChatGPT and Grok marks are inverted in system dark mode for visibility.
 
