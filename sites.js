@@ -282,7 +282,7 @@
     },
     {
       id: 'claude-duet',
-      icon: 'icons/services/claude.svg',
+      icon: 'icons/services/duet.svg',
       name: 'Claude Duet',
       hosts: ['claude.ai'],
       pathPattern: /^\/duet(?:\/|$)/i,

@@ -218,9 +218,7 @@ test('launcher catalog includes Google alongside the eight chat services', () =>
 test('every service packages a valid local SVG without executable or remote content', () => {
   const catalog = loadSiteCatalog();
   const paths = Array.from(catalog.launcherServices, (service) => service.icon);
-  // Claude Duet shares Claude's icon; all other services have distinct SVGs.
-  assert.equal(catalog.getSite('claude-duet').icon, catalog.getSite('claude').icon);
-  assert.equal(new Set(paths).size, 8);
+  assert.equal(new Set(paths).size, paths.length);
   for (const iconPath of paths) {
     assert.match(iconPath, /^icons\/services\/[a-z]+\.svg$/);
     const svg = read(iconPath);
